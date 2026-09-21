@@ -11,9 +11,13 @@ src/sme_sim/logging_utils.py
 src/sme_sim/random_utils.py
 src/sme_sim/calibration/__init__.py
 src/sme_sim/data/__init__.py
+src/sme_sim/data/audit.py
+src/sme_sim/data/loader.py
+src/sme_sim/data/schema.py
 src/sme_sim/evaluation/__init__.py
 src/sme_sim/experiments/__init__.py
 src/sme_sim/simulation/__init__.py
 src/sme_sim/ui/__init__.py
 tests/test_config.py
+tests/test_data_audit.py
 tests/test_random_utils.py

@@ -10,7 +10,7 @@ The project is **not a Malaysian sales prediction system**. A later phase will u
 
 ## Current status
 
-**Phase 0 — Foundation.** This phase provides package structure, validated YAML configuration loading, deterministic random-number utilities, logging setup, documentation placeholders, and tests. Data preprocessing, calibration, customer behavior, simulation, experiments, evaluation logic, and a user interface are intentionally not implemented.
+**Phase 1A — Olist ingestion and source-data audit.** The repository provides the Phase 0 foundation plus non-mutating raw CSV ingestion, minimum-schema checks, identifier and timestamp diagnostics, descriptive delivered-order repetition, delivery, price, and freight audits, a structured result, and a Markdown audit report. RFM segmentation, calibration, prediction, customer behavior, simulation, scenario experiments, evaluation, and a user interface are intentionally not implemented.
 
 ## Repository structure
 
@@ -39,10 +39,10 @@ python -m pip install --upgrade pip
 python -m pip install -e .
 ```
 
-Install pytest separately if it is not already available:
+For development, including pytest, use the optional development dependencies:
 
 ```bash
-python -m pip install pytest
+python -m pip install -e ".[dev]"
 ```
 
 ## Run tests
@@ -51,5 +51,14 @@ python -m pip install pytest
 pytest -v
 ```
 
-No Phase 1 research functionality is claimed by this repository yet.
+## Run the Phase 1A audit
 
+Place the Olist CSV files locally in `data/raw/`, then run:
+
+```bash
+python -m sme_sim.data.audit
+```
+
+The command never downloads or changes source files. It requires the customers, orders, and order-items CSVs, recognizes six optional Olist files, and writes `outputs/reports/olist_data_audit.md` by default.
+
+Phase 1A outputs are descriptive source-data diagnostics only. They do not establish a final repeat-purchase outcome or any calibration, simulation, Malaysian prediction, or validation result.

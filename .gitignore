@@ -19,5 +19,5 @@ outputs/*
 !outputs/experiments/
 !outputs/figures/
 !outputs/reports/
+outputs/*/*
 !outputs/*/.gitkeep
-
