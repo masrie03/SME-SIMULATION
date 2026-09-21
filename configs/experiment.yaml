@@ -1,0 +1,5 @@
+population_size: 10000
+periods: 52
+num_seeds: 30
+master_seed: 42
+

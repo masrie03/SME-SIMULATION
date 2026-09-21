@@ -1,0 +1,4 @@
+time_unit: week
+target_outcome: repeat_purchase
+baseline_segment_fixed: true
+
