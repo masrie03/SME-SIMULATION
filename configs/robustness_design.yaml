@@ -1,0 +1,61 @@
+anchor:
+  specification_id: M1_A0_B0_C180_T20
+  price_feature: category_log_relative_price
+  delivery_feature: signed_delivery_difference_days
+  outcome: repeat_within_180d
+  outcome_horizon_days: 180
+  holdout_fraction: 0.20
+
+price_alternatives:
+  A0: category_log_relative_price
+  A1: log_index_episode_item_price_total
+  A2: log_index_episode_total_paid_proxy
+
+delivery_alternatives:
+  B0: signed_delivery_difference_days
+  B1: delivery_late_only_days
+  B2: delivery_binary_late
+
+outcome_horizons:
+  C90: 90
+  C180: 180
+  C270: 270
+
+horizon_cohorts:
+  - native
+  - common_270_observable
+
+temporal_holdout_fractions:
+  - 0.10
+  - 0.15
+  - 0.20
+  - 0.25
+
+cluster_variable: customer_unique_id
+estimator: ordinary_mle_logit
+class_rebalancing: none
+standardization: none
+random_split: false
+threshold_tuning: none
+interactions: none
+full_data_refit: false
+automatic_selection: false
+
+numerics:
+  log_loss_epsilon: 1.0e-15
+  calibration_logit_epsilon: 1.0e-12
+  anchor_rtol: 1.0e-9
+  anchor_atol: 1.0e-12
+
+protected_inputs:
+  calibration_dataset: data/processed/olist_calibration_dataset.csv
+  calibration_design: configs/calibration_design.yaml
+  calibration_model: configs/calibration_model.yaml
+  historical_feature_foundation: data/processed/olist_historical_feature_foundation.csv
+  temporal_index: data/processed/olist_temporal_index.csv
+  order_items: data/raw/olist_order_items_dataset.csv
+  products: data/raw/olist_products_dataset.csv
+  phase3b_coefficients: outputs/calibration/phase3b_coefficients.csv
+  phase3b_metrics: outputs/calibration/phase3b_metrics.csv
+  phase3b_holdout_calibration: outputs/calibration/phase3b_holdout_calibration.csv
+  phase3b_report: outputs/reports/olist_phase3b_logistic_calibration.md
