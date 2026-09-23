@@ -542,3 +542,139 @@ def verify_native_180_reproduction(
             raise AnchorReproductionError(
                 f"Native C180 {feature} differs from Phase 3A production"
             ) from error
+
+
+def _complete_case_for_specification(
+    frame: pd.DataFrame,
+    specification: SensitivitySpecification,
+) -> pd.DataFrame:
+    required = {
+        "customer_unique_id",
+        "episode_index",
+        "index_timestamp",
+        specification.price_feature,
+        specification.delivery_feature,
+        specification.outcome,
+    }
+    missing = sorted(required - set(frame.columns))
+    if missing:
+        raise ValueError(f"Sensitivity input missing columns: {missing}")
+    output = frame.copy(deep=True)
+    output["index_timestamp"] = pd.to_datetime(
+        output["index_timestamp"], errors="raise", format="mixed"
+    )
+    numeric = [
+        specification.price_feature,
+        specification.delivery_feature,
+        specification.outcome,
+    ]
+    converted = output[numeric].apply(pd.to_numeric, errors="coerce")
+    finite = pd.Series(
+        np.isfinite(converted.to_numpy(dtype=float)).all(axis=1),
+        index=output.index,
+    )
+    output = output.loc[finite].copy()
+    output[numeric] = converted.loc[finite]
+    labels = output[specification.outcome]
+    if not labels.isin([0, 1]).all():
+        raise ValueError(f"{specification.outcome} must be binary")
+    output[specification.outcome] = labels.astype(int)
+    return output
+
+
+def build_frozen_split_cohort(
+    frame: pd.DataFrame,
+    specification: SensitivitySpecification,
+) -> RobustnessCohort:
+    """Apply one feature substitution while preserving the frozen T20 split."""
+    if specification.dimension not in {"price", "delivery", "anchor"}:
+        raise ValueError("Frozen-split cohorts are limited to price/delivery/anchor")
+    if "temporal_split" not in frame.columns:
+        raise ValueError("Frozen sensitivity input requires temporal_split")
+    complete = _complete_case_for_specification(frame, specification)
+    labels = set(complete["temporal_split"].dropna().unique())
+    if not labels.issubset({"train", "purged", "holdout"}):
+        raise ValueError(f"Unexpected temporal_split values: {sorted(labels)}")
+    if not complete["temporal_split"].eq("holdout").any():
+        raise ValueError("Frozen sensitivity cohort has no holdout rows")
+    holdout_start = complete.loc[
+        complete["temporal_split"].eq("holdout"), "index_timestamp"
+    ].min()
+    safeguards = validate_temporal_split(complete, holdout_start, 180)
+    safeguards.update({"no_imputation": True, "production_split_preserved": True})
+    return _cohort_from_assigned(
+        complete,
+        specification_id=specification.specification_id,
+        cohort_type=specification.cohort_type,
+        outcome=specification.outcome,
+        outcome_horizon_days=specification.outcome_horizon_days,
+        purge_horizon_days=180,
+        holdout_fraction=specification.holdout_fraction,
+        holdout_start=holdout_start,
+        safeguards=safeguards,
+    )
+
+
+def build_temporal_cutoff_cohort(
+    frame: pd.DataFrame,
+    specification: SensitivitySpecification,
+) -> RobustnessCohort:
+    """Derive an in-memory chronological split without mutating the source."""
+    if specification.dimension != "temporal":
+        raise ValueError("Temporal cutoff construction requires a temporal specification")
+    complete = _complete_case_for_specification(frame, specification)
+    holdout_start = derive_holdout_start(
+        complete["index_timestamp"], specification.holdout_fraction
+    )
+    assigned = assign_temporal_split(complete, holdout_start, 180)
+    safeguards = validate_temporal_split(assigned, holdout_start, 180)
+    safeguards.update(
+        {
+            "no_imputation": True,
+            "source_temporal_split_not_mutated": True,
+            "cutoff_uses_timestamps_only": True,
+        }
+    )
+    return _cohort_from_assigned(
+        assigned,
+        specification_id=specification.specification_id,
+        cohort_type=specification.cohort_type,
+        outcome=specification.outcome,
+        outcome_horizon_days=specification.outcome_horizon_days,
+        purge_horizon_days=180,
+        holdout_fraction=specification.holdout_fraction,
+        holdout_start=holdout_start,
+        safeguards=safeguards,
+    )
+
+
+def verify_t20_reproduction(
+    diagnostic: RobustnessCohort,
+    production: pd.DataFrame,
+) -> None:
+    """Require exact row identities and split labels for the T20 anchor."""
+    if diagnostic.specification_id != "T20" or diagnostic.holdout_fraction != 0.20:
+        raise ValueError("T20 reproduction requires the 20% temporal specification")
+    identity = [
+        "customer_unique_id",
+        "episode_index",
+        "index_timestamp",
+        "temporal_split",
+    ]
+    missing = sorted(set(identity) - set(production.columns))
+    if missing:
+        raise AnchorReproductionError(f"T20 production input missing columns: {missing}")
+    expected = diagnostic.assigned[identity].copy()
+    actual = production[identity].copy()
+    for item in (expected, actual):
+        item["index_timestamp"] = pd.to_datetime(
+            item["index_timestamp"], errors="raise", format="mixed"
+        )
+    expected = expected.sort_values(identity, kind="mergesort").reset_index(drop=True)
+    actual = actual.sort_values(identity, kind="mergesort").reset_index(drop=True)
+    try:
+        pd.testing.assert_frame_equal(actual, expected)
+    except AssertionError as error:
+        raise AnchorReproductionError(
+            "T20 identity or temporal_split differs from Phase 3A production"
+        ) from error

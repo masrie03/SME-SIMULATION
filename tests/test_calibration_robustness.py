@@ -10,12 +10,16 @@ from sme_sim.data.calibration_robustness import (
     APPROVED_OUTPUT_COLUMNS,
     AnchorReproductionError,
     RobustnessDesign,
+    SensitivitySpecification,
     build_common_horizon_cohorts,
+    build_frozen_split_cohort,
     build_horizon_foundation,
     build_native_horizon_cohort,
     build_specification_registry,
+    build_temporal_cutoff_cohort,
     validate_one_at_a_time,
     verify_native_180_reproduction,
+    verify_t20_reproduction,
 )
 from sme_sim.data.calibration_dataset import CalibrationDesign
 
@@ -282,3 +286,124 @@ def test_native_180_reproduction_requires_exact_identity_split_and_features(
 
     with pytest.raises(AnchorReproductionError, match="signed_delivery_difference_days"):
         verify_native_180_reproduction(native, production)
+
+
+@pytest.fixture
+def sensitivity_frame() -> pd.DataFrame:
+    timestamps = pd.Series(
+        [pd.Timestamp("2017-01-01") + pd.Timedelta(days=60 * index) for index in range(20)]
+    )
+    return pd.DataFrame(
+        {
+            "customer_unique_id": [f"u{index % 10}" for index in range(20)],
+            "episode_index": [1] * 10 + [2] * 10,
+            "index_timestamp": timestamps,
+            "history_state": [
+                "returning" if index % 2 else "first_purchase" for index in range(20)
+            ],
+            "history_state_returning": [index % 2 for index in range(20)],
+            "category_log_relative_price": [float(index) / 10 for index in range(20)],
+            "log_index_episode_item_price_total": [2.0 + index / 20 for index in range(20)],
+            "log_index_episode_total_paid_proxy": [2.1 + index / 20 for index in range(20)],
+            "signed_delivery_difference_days": [float(index % 7 - 3) for index in range(20)],
+            "delivery_late_only_days": [float(max(index % 7 - 3, 0)) for index in range(20)],
+            "delivery_binary_late": [int(index % 7 - 3 > 0) for index in range(20)],
+            "repeat_within_180d": [int(index % 3 == 1) for index in range(20)],
+            "temporal_split": ["train"] * 14 + ["purged"] * 2 + ["holdout"] * 4,
+        }
+    )
+
+
+def _registry_spec(dimension: str, specification_id: str) -> SensitivitySpecification:
+    registry = build_specification_registry(RobustnessDesign.from_mapping(design_mapping()))
+    return next(
+        spec
+        for spec in registry[dimension]
+        if spec.specification_id == specification_id
+    )
+
+
+def test_price_substitution_keeps_production_split_and_changes_only_price(
+    sensitivity_frame: pd.DataFrame,
+) -> None:
+    spec = _registry_spec("price", "A1")
+    cohort = build_frozen_split_cohort(sensitivity_frame, spec)
+
+    assert cohort.assigned["temporal_split"].equals(
+        sensitivity_frame["temporal_split"]
+    )
+    assert cohort.outcome == "repeat_within_180d"
+    assert spec.delivery_feature == "signed_delivery_difference_days"
+
+
+def test_alternative_feature_missingness_drops_rows_without_imputation(
+    sensitivity_frame: pd.DataFrame,
+) -> None:
+    spec = _registry_spec("price", "A1")
+    sensitivity_frame.loc[3, "log_index_episode_item_price_total"] = np.nan
+    cohort = build_frozen_split_cohort(sensitivity_frame, spec)
+
+    assert 3 not in cohort.assigned.index
+    assert cohort.safeguards["no_imputation"]
+
+
+@pytest.fixture
+def frame_with_ties(sensitivity_frame: pd.DataFrame) -> pd.DataFrame:
+    frame = sensitivity_frame.copy(deep=True)
+    frame["index_timestamp"] = [
+        pd.Timestamp("2017-01-01") + pd.Timedelta(days=120 * (index // 2))
+        for index in range(20)
+    ]
+    return frame
+
+
+@pytest.mark.parametrize("fraction", [0.10, 0.15, 0.20, 0.25])
+def test_temporal_cutoff_keeps_timestamp_ties_and_preserves_source(
+    frame_with_ties: pd.DataFrame,
+    fraction: float,
+) -> None:
+    original = frame_with_ties.copy(deep=True)
+    spec = next(
+        item
+        for item in build_specification_registry(
+            RobustnessDesign.from_mapping(design_mapping())
+        )["temporal"]
+        if item.holdout_fraction == fraction
+    )
+    cohort = build_temporal_cutoff_cohort(frame_with_ties, spec)
+    cutoff_rows = cohort.assigned["index_timestamp"].eq(
+        cohort.holdout_start_timestamp
+    )
+
+    assert cohort.assigned.loc[cutoff_rows, "temporal_split"].eq("holdout").all()
+    assert (
+        cohort.train["index_timestamp"] + pd.Timedelta(days=180)
+        <= cohort.holdout_start_timestamp
+    ).all()
+    pd.testing.assert_frame_equal(frame_with_ties, original)
+
+
+def test_temporal_cutoff_is_independent_of_outcome_values(
+    sensitivity_frame: pd.DataFrame,
+) -> None:
+    spec = _registry_spec("temporal", "T15")
+    first = build_temporal_cutoff_cohort(sensitivity_frame, spec)
+    mutated = sensitivity_frame.copy(deep=True)
+    mutated["repeat_within_180d"] = 1 - mutated["repeat_within_180d"]
+    second = build_temporal_cutoff_cohort(mutated, spec)
+
+    assert first.holdout_start_timestamp == second.holdout_start_timestamp
+    assert first.assigned["temporal_split"].equals(second.assigned["temporal_split"])
+
+
+def test_t20_reproduction_requires_exact_identity_and_split(
+    sensitivity_frame: pd.DataFrame,
+) -> None:
+    spec = _registry_spec("temporal", "T20")
+    diagnostic = build_temporal_cutoff_cohort(sensitivity_frame, spec)
+    verify_t20_reproduction(diagnostic, sensitivity_frame)
+    changed = sensitivity_frame.copy(deep=True)
+    changed.loc[changed.index[0], "temporal_split"] = "purged"
+
+    with pytest.raises(AnchorReproductionError, match="T20"):
+        verify_t20_reproduction(diagnostic, changed)
