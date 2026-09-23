@@ -1,6 +1,54 @@
-# Assumptions
+# Phase 1B–2A Operational Assumptions
 
-**STATUS: TO BE COMPLETED IN LATER PHASES**
+The Brazilian Olist dataset remains proxy data for methodological demonstration. These operational choices do not establish Malaysian behavioural timing, causal effects, coefficients, or predictive validity.
 
-This document will record justified modeling assumptions, their evidence, limitations, and sensitivity implications. Assumptions will be added only when research decisions are frozen; none are invented in this foundation phase.
+## Frozen primary choices
 
+- Persistent customer identity is `customer_unique_id`.
+- A realised purchase is a delivered order.
+- Consecutive delivered orders are chain-grouped into one episode when the exact elapsed purchase time from the immediately previous order is at most five minutes.
+- The primary future repeat horizon is 180 days; 90 and 270 days are retained as sensitivity horizons.
+- The modelling index is the completed episode-delivery timestamp, not purchase time.
+- An episode is delivery-complete only when every constituent order has a valid customer-delivery timestamp.
+- An otherwise complete episode is index-ineligible when another episode begins before its delivery completes.
+- A negative outcome is assigned only when the complete horizon is observable; censored outcomes remain missing.
+
+## Evidence and robustness status
+
+The five-minute rule and 180-day horizon are operational choices informed by Phase 1A diagnostics and sensitivity comparisons. No claim is made that either is behaviorally true for Malaysia. Later evaluation must retain no-grouping, one-hour, and 24-hour episode sensitivities and 90/270-day horizon sensitivities.
+
+## Temporal leakage boundary
+
+Any later predictor must be computable using information observable at or before `index_timestamp`. Future purchases, deliveries, reviews, statuses, and prices are prohibited. Historical episode price/freight totals are retained without defining a final price representation. RFM and its lookback window remain unresolved.
+
+## Repeated observations
+
+Customers may contribute multiple eligible episode-level observations. Later regression must use an appropriate grouped or clustered inference strategy if supported; row-level independence is not assumed. No regression is implemented in Phase 1B.
+
+## Phase 2A historical-foundation assumptions
+
+- Historical state is rebuilt for each eligible row as of that row's `index_timestamp`; later rows never backfill earlier rows.
+- The current completed index episode is observable and included in cumulative fields. Fields prefixed `prior_` or `previous_episode_` exclude it.
+- An empty prior cumulative monetary history has the mathematical sum zero. Undefined characteristics of a nonexistent previous episode remain missing rather than being imputed.
+- Cumulative monetary totals and their derived means remain missing if any included episode monetary value is missing; no arbitrary mean substitution is used.
+- Episode delivery maximum, mean, and any-late fields are produced only when every constituent order has both actual and estimated delivery timestamps. An incomplete episode is not silently averaged.
+- A prior episode that has started but completes after the current row's index remains part of purchase history, but its future completion timestamp is masked and cannot enter predictors.
+- Episode-level distinct product and seller counts are retained for the current episode. Cross-episode cumulative diversity is deferred because summing episode distinct counts could double-count repeated identities.
+- Timing, frequency, and monetary ingredients are descriptive foundations only. They are not named or scored as final RFM variables.
+- No final effective/relative price, normalization, transformation, behavioral coefficient, regression, or calibration is introduced in Phase 2A.
+
+## Phase 2B segmentation-feasibility status
+
+- Conventional RFM feasibility is assessed empirically against the observable Phase 2A modelling population rather than assumed.
+- Candidate quantile bins and segment structures are temporary diagnostics used to inspect ties, sample sizes, and positive-event concentration.
+- No final RFM variables, thresholds, scores, segment labels, or segmentation architecture are selected in Phase 2B.
+- Findings from the Brazilian Olist proxy data do not establish Malaysian customer segments or behavioural effects.
+
+## Phase 2C frozen history state and diagnostic designs
+
+- The primary segmentation is frozen as `first_purchase` when `prior_episode_count == 0` and `returning` when `prior_episode_count >= 1`.
+- Classic RFM was not adopted because frequency was dominated by ties, conventional recency was conceptually unsuitable under the delivery-completion index, and monetary variation did not justify forcing an RFM score.
+- Historical-category relative price uses an expanding category median based only on observations with strictly earlier episode-start timestamps. Current, simultaneous, and future observations are excluded.
+- Log absolute episode price and historical-category log-relative price remain co-primary diagnostic candidates; neither is selected as the final price representation.
+- Signed delivery difference, late-only penalty, and binary late remain the main delivery candidates; no final delivery representation is selected.
+- No calibration coefficients, regression model, behavioural probability equation, or scenario experiment is introduced in Phase 2C.

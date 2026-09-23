@@ -1,0 +1,6 @@
+purchase_episode_minutes: 5
+primary_outcome_horizon_days: 180
+sensitivity_outcome_horizons_days:
+  - 90
+  - 270
+

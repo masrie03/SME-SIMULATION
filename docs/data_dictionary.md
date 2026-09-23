@@ -1,4 +1,4 @@
-# Phase 1A Data Dictionary
+# Phase 2A Data Dictionary
 
 This dictionary covers only fields inspected by the source-data audit. The Brazilian Olist dataset is proxy data for methodological demonstration; these fields do not represent Malaysian consumer data or establish Malaysian predictive validity.
 
@@ -55,5 +55,98 @@ These values are calculated only on DataFrame copies for descriptive auditing. T
 | `actual_delivery_days` | `order_delivered_customer_date - order_purchase_timestamp`, expressed in days. |
 | `estimated_delivery_days` | `order_estimated_delivery_date - order_purchase_timestamp`, expressed in days. |
 | `delivery_difference_days` | `order_delivered_customer_date - order_estimated_delivery_date`, expressed in days; positive values indicate late delivery. |
+| `interpurchase_days` | Diagnostic elapsed days between chronologically consecutive delivered purchases for one `customer_unique_id`, using `order_purchase_timestamp`. First-to-second intervals are reported separately from all consecutive intervals. This is not yet a final calibration or simulation variable. |
+| `interpurchase_seconds` | Audit-only precise elapsed seconds between consecutive delivered purchase timestamps; used for Phase 1A.2 short-interval classification. |
+| `interpurchase_minutes` | Audit-only `interpurchase_seconds / 60`, used for readable near-simultaneous summaries. |
+| `item_count` | Audit-only count of order-item rows grouped by `order_id`. |
+| `distinct_product_count` | Audit-only number of distinct `product_id` values within an order. |
+| `distinct_seller_count` | Audit-only number of distinct `seller_id` values within an order. |
+| `item_price_total` | Audit-only sum of untransformed order-item `price` values by order. It is not the final behavioural price feature. |
+| `freight_total` | Audit-only sum of order-item `freight_value` values by order. |
 
-Final research variables, temporal windows, outcome definitions, eligibility rules, and model features remain to be specified in later phases.
+## Temporal-design fields
+
+These fields implement the frozen Phase 1B operational design. They are not evidence of Malaysian behavioural timing.
+
+| Field | Definition |
+| --- | --- |
+| `episode_index` | Chronological five-minute chain-grouped episode number within `customer_unique_id`. |
+| `episode_start_timestamp` | Exact purchase timestamp of the first delivered order in an episode. |
+| `episode_end_timestamp` | Exact purchase timestamp of the last delivered order in an episode. |
+| `episode_order_count` | Number of delivered order records assigned to the episode. |
+| `order_ids` | Constituent order identifiers, pipe-delimited in the CSV artifact. |
+| `episode_completion_timestamp` | Maximum valid customer-delivery timestamp, populated only when every episode order has a valid delivery timestamp. |
+| `episode_delivery_complete` | Whether every constituent order has a valid customer-delivery timestamp. |
+| `episode_estimate_complete` | Whether every constituent order has a valid estimated-delivery timestamp. |
+| `episode_actual_delivery_days` | Episode completion minus episode start, in days, for delivery-complete episodes. |
+| `episode_estimated_delivery_days` | Maximum constituent estimated-delivery timestamp minus episode start, when all estimates are available. |
+| `episode_delivery_difference_days` | Maximum order-level actual-minus-estimated delivery difference within the episode. |
+| `index_timestamp` | Episode completion timestamp; the point when completed delivery experience is observable. |
+| `has_valid_index_timestamp` | Whether a valid completion/index timestamp exists. |
+| `has_purchase_before_episode_completion` | Whether the next purchase episode starts before the current episode completes delivery. |
+| `full_followup_90d` | Whether 90 days after the index are within the dataset observation boundary. |
+| `full_followup_180d` | Whether 180 days after the index are observable. |
+| `full_followup_270d` | Whether 270 days after the index are observable. |
+| `primary_index_eligible` | Complete delivery, valid index, and no intervening purchase before completion. |
+| `primary_outcome_observable` | Primary-index eligible with full 180-day follow-up. |
+
+Episode `item_count`, distinct-product/seller counts, price total, and freight total remain transparent historical episode aggregates rather than final calibration features.
+
+## Historical-foundation fields
+
+These Phase 2A fields are calculated independently for every primary-index-eligible observation, using only episode information at or before its `index_timestamp`. The current completed index episode is included unless a name explicitly says `prior` or `previous`.
+
+| Family | Field | Definition |
+| --- | --- | --- |
+| Index episode | `index_episode_order_count` | Delivered orders in the completed current episode. |
+| Index episode | `index_episode_item_count` | Order-item rows in the current episode. |
+| Index episode | `index_episode_distinct_product_count` | Distinct products within the current episode. |
+| Index episode | `index_episode_distinct_seller_count` | Distinct sellers within the current episode. |
+| Index episode | `index_episode_item_price_total` | Untransformed item-price total for the current episode. |
+| Index episode | `index_episode_freight_total` | Untransformed freight total for the current episode. |
+| Index episode | `index_episode_total_paid_proxy` | Current item-price total plus freight total; not a final behavioral price variable. |
+| Index episode | `index_episode_start_timestamp` | Start timestamp of the current episode. |
+| Index episode | `index_episode_completion_timestamp` | Completion timestamp of the current episode, equal to its modelling index. |
+| History depth | `history_episode_count_including_index` | Episodes for the customer through the current episode, including it. |
+| History depth | `prior_episode_count` | Episodes strictly before the current episode. |
+| Timing | `latest_episode_start_timestamp` | Latest episode start in included history; for these rows, the current episode start. |
+| Timing | `days_since_latest_episode_start` | Days from current episode start to `index_timestamp`. This is not final RFM recency. |
+| Timing | `days_since_previous_episode_start` | Days from the prior episode start to `index_timestamp`, missing without a prior episode. |
+| Timing | `gap_from_previous_episode_to_index_episode_days` | Days between previous and current episode starts, missing without a prior episode. |
+| Prior episode | `previous_episode_start_timestamp` | Start of the immediately preceding episode. |
+| Prior episode | `previous_episode_completion_timestamp` | Completion of the immediately preceding episode. |
+| Prior episode | `previous_episode_completion_observable` | Nullable indicator: false when a prior episode exists but its completion occurs after the current index; missing when no prior episode exists. |
+| Prior episode | `previous_episode_item_price_total` | Untransformed item-price total of the immediately preceding episode. |
+| Prior episode | `previous_episode_freight_total` | Freight total of the immediately preceding episode. |
+| Prior episode | `previous_episode_item_count` | Item count of the immediately preceding episode. |
+| Cumulative | `cumulative_episode_count` | Episode count through and including the current episode. |
+| Cumulative | `cumulative_order_count` | Constituent order count through and including the current episode. |
+| Cumulative | `cumulative_item_count` | Item count through and including the current episode. |
+| Cumulative | `cumulative_item_price_total` | Complete item-price sum through and including the current episode. |
+| Cumulative | `cumulative_freight_total` | Complete freight sum through and including the current episode. |
+| Cumulative | `prior_cumulative_item_price_total` | Complete item-price sum strictly before the current episode; zero for an empty prior history. |
+| Cumulative | `prior_cumulative_freight_total` | Complete freight sum strictly before the current episode; zero for an empty prior history. |
+| Descriptive history | `historical_mean_episode_price_total` | Mean episode item-price total through the current episode. |
+| Descriptive history | `historical_median_episode_price_total` | Median episode item-price total through the current episode. |
+| Descriptive history | `historical_mean_episode_freight_total` | Mean episode freight total through the current episode. |
+| Descriptive history | `historical_mean_item_count_per_episode` | Mean item count per episode through the current episode. |
+| Delivery foundation | `index_episode_actual_delivery_days` | Current episode completion minus start, in days. |
+| Delivery foundation | `index_episode_estimated_delivery_days` | Latest complete estimated delivery minus episode start, in days. |
+| Delivery foundation | `index_episode_delivery_difference_days` | Phase 1B maximum order-level actual-minus-estimated difference. |
+| Delivery foundation | `index_episode_max_delivery_difference_days` | Recomputed maximum constituent-order delivery difference; populated only when every order has both timestamps. |
+| Delivery foundation | `index_episode_mean_delivery_difference_days` | Mean constituent-order delivery difference; populated only when every order has both timestamps. |
+| Delivery foundation | `index_episode_delivery_difference_complete` | Whether all constituent orders have usable actual and estimated delivery timestamps. |
+| Delivery foundation | `index_episode_any_late_order` | Nullable indicator that at least one constituent order was delivered after its estimate. |
+| Delivery foundation | `index_episode_late_delivery` | Transparent nullable alias of the any-late foundation, retained for later comparison. |
+
+Undefined previous-episode characteristics remain missing. Cumulative monetary fields remain missing if any included constituent episode value is missing. Cumulative distinct-product and distinct-seller counts are not produced because episode-level distinct counts cannot be added without double-counting identities across episodes.
+
+## Outcome fields
+
+| Field | Definition |
+| --- | --- |
+| `repeat_within_90d` | Nullable sensitivity label: 1 when a distinct later episode begins strictly after index and within 90 days; 0 only with full observable follow-up. |
+| `repeat_within_180d` | Nullable primary label under the corresponding 180-day rule. |
+| `repeat_within_270d` | Nullable sensitivity label under the corresponding 270-day rule. |
+
+Right-censored primary-index-eligible observations retain missing outcomes in the Phase 2A artifact. RFM segments, relative/effective or normalized price, model predictions, and regression fields are not implemented.
