@@ -349,6 +349,10 @@ def _coefficient_results(result: Any) -> dict[str, CoefficientResult]:
     return output
 
 
+def _warning_messages(records: list[Any]) -> list[str]:
+    return [f"{record.category.__name__}: {record.message}" for record in records]
+
+
 def fit_model(
     train: pd.DataFrame,
     model_name: str,
@@ -366,6 +370,7 @@ def fit_model(
         )
     outcome = pd.to_numeric(train[config.outcome], errors="raise").astype(int)
     captured: list[str] = []
+    warning_records: list[Any] = []
     try:
         with py_warnings.catch_warnings(record=True) as warning_records:
             py_warnings.simplefilter("always")
@@ -374,11 +379,9 @@ def fit_model(
                 cov_type="cluster",
                 cov_kwds={"groups": train[config.cluster_variable]},
             )
-        captured.extend(
-            f"{record.category.__name__}: {record.message}"
-            for record in warning_records
-        )
+        captured.extend(_warning_messages(warning_records))
     except Exception as error:
+        captured.extend(_warning_messages(warning_records))
         captured.append(f"{type(error).__name__}: {error}")
         raise ModelFitError(
             f"{model_name} ordinary MLE fitting failed", captured
@@ -686,8 +689,9 @@ def fit_calibration_in_the_large(
             slope_fixed_at=1.0,
         )
     warning_messages: list[str] = []
+    warning_records: list[Any] = []
     try:
-        with py_warnings.catch_warnings(record=True) as records:
+        with py_warnings.catch_warnings(record=True) as warning_records:
             py_warnings.simplefilter("always")
             exog = pd.DataFrame({"const": np.ones(len(labels))})
             result = sm.GLM(
@@ -696,14 +700,27 @@ def fit_calibration_in_the_large(
                 family=sm.families.Binomial(),
                 offset=logits,
             ).fit()
-        warning_messages.extend(
-            f"{record.category.__name__}: {record.message}" for record in records
-        )
+        warning_messages.extend(_warning_messages(warning_records))
+        if not bool(getattr(result, "converged", False)):
+            warning_messages.append(
+                "Calibration-in-the-large logistic regression did not converge"
+            )
+            return _failed_calibration(
+                kind, epsilon, warning_messages, slope_fixed_at=1.0
+            )
+        if any(
+            marker in " ".join(warning_messages).lower()
+            for marker in ("perfect separation", "rank-deficient", "singular")
+        ):
+            return _failed_calibration(
+                kind, epsilon, warning_messages, slope_fixed_at=1.0
+            )
         confidence = result.conf_int().loc["const"]
         values = [result.params["const"], result.bse["const"], *confidence]
         if not np.isfinite(values).all():
             raise ValueError("non-finite calibration-in-the-large estimate")
     except Exception as error:
+        warning_messages.extend(_warning_messages(warning_records))
         warning_messages.append(f"{type(error).__name__}: {error}")
         return _failed_calibration(
             kind, epsilon, warning_messages, slope_fixed_at=1.0
@@ -742,18 +759,41 @@ def fit_calibration_slope(
             slope_fixed_at=None,
         )
     warning_messages: list[str] = []
+    exog = pd.DataFrame(
+        {"const": np.ones(len(labels)), "prediction_logit": logits}
+    )
+    rank = int(np.linalg.matrix_rank(exog.to_numpy()))
+    if rank < exog.shape[1]:
+        return _failed_calibration(
+            kind,
+            epsilon,
+            [
+                f"Calibration slope design rank {rank} is below {exog.shape[1]} columns"
+            ],
+            slope_fixed_at=None,
+        )
+    warning_records: list[Any] = []
     try:
-        with py_warnings.catch_warnings(record=True) as records:
+        with py_warnings.catch_warnings(record=True) as warning_records:
             py_warnings.simplefilter("always")
-            exog = pd.DataFrame(
-                {"const": np.ones(len(labels)), "prediction_logit": logits}
-            )
             result = sm.GLM(
                 labels, exog, family=sm.families.Binomial()
             ).fit()
-        warning_messages.extend(
-            f"{record.category.__name__}: {record.message}" for record in records
-        )
+        warning_messages.extend(_warning_messages(warning_records))
+        if not bool(getattr(result, "converged", False)):
+            warning_messages.append(
+                "Joint calibration intercept/slope logistic regression did not converge"
+            )
+            return _failed_calibration(
+                kind, epsilon, warning_messages, slope_fixed_at=None
+            )
+        if any(
+            marker in " ".join(warning_messages).lower()
+            for marker in ("perfect separation", "rank-deficient", "singular")
+        ):
+            return _failed_calibration(
+                kind, epsilon, warning_messages, slope_fixed_at=None
+            )
         confidence = result.conf_int()
         values = np.concatenate(
             [result.params.to_numpy(), result.bse.to_numpy(), confidence.to_numpy().ravel()]
@@ -761,6 +801,7 @@ def fit_calibration_slope(
         if not np.isfinite(values).all():
             raise ValueError("non-finite calibration intercept/slope estimate")
     except Exception as error:
+        warning_messages.extend(_warning_messages(warning_records))
         warning_messages.append(f"{type(error).__name__}: {error}")
         return _failed_calibration(
             kind, epsilon, warning_messages, slope_fixed_at=None
@@ -934,6 +975,23 @@ def render_logistic_calibration_report(result: LogisticCalibrationResult) -> str
         if model.warnings:
             lines.extend(["", "Warnings:"])
             lines.extend(f"- {warning}" for warning in model.warnings)
+
+    lines.extend(
+        [
+            "",
+            "## Descriptive model comparison statistics",
+            "",
+            "These training-fit statistics are descriptive only and do not select or replace the pre-specified M1 primary model.",
+            "",
+            "| Model | Log-likelihood | AIC | BIC |",
+            "|---|---:|---:|---:|",
+        ]
+    )
+    for model_name in ("M0", "M1", "M2"):
+        model = result.models[model_name]
+        lines.append(
+            f"| {model_name} | {_format_number(model.log_likelihood)} | {_format_number(model.aic)} | {_format_number(model.bic)} |"
+        )
 
     lines.extend(
         [

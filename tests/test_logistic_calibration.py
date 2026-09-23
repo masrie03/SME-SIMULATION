@@ -2,11 +2,14 @@
 
 from hashlib import sha256
 from pathlib import Path
+import warnings
 
 import numpy as np
 import pandas as pd
 import pytest
 import yaml
+
+import sme_sim.data.logistic_calibration as calibration_module
 
 from sme_sim.data.logistic_calibration import (
     CalibrationModelConfig,
@@ -387,7 +390,7 @@ def test_calibration_table_reports_requested_and_actual_tied_bins() -> None:
 
 
 def test_calibration_quantities_are_distinct_diagnostics() -> None:
-    outcome = pd.Series(([0] * 90) + ([1] * 10))
+    outcome = pd.Series([1 if index % 10 == 0 else 0 for index in range(100)])
     probability = pd.Series(np.linspace(0.02, 0.25, 100))
     original = probability.copy(deep=True)
     prevalence_difference = float(probability.mean() - outcome.mean())
@@ -412,6 +415,69 @@ def test_calibration_regressions_fail_gracefully_for_single_class() -> None:
     ):
         assert result.succeeded is False
         assert result.warnings
+
+
+def test_calibration_slope_rejects_rank_deficient_constant_predictions() -> None:
+    outcome = pd.Series(([0] * 18) + ([1] * 2))
+    probability = pd.Series([0.1] * 20)
+    result = fit_calibration_slope(outcome, probability)
+    assert result.succeeded is False
+    assert any("rank" in warning.lower() for warning in result.warnings)
+
+
+def test_calibration_slope_rejects_perfect_separation() -> None:
+    outcome = pd.Series(([0] * 10) + ([1] * 10))
+    probability = pd.Series(np.linspace(0.05, 0.25, 10).tolist() + np.linspace(0.75, 0.95, 10).tolist())
+    result = fit_calibration_slope(outcome, probability)
+    assert result.succeeded is False
+    assert any("separation" in warning.lower() for warning in result.warnings)
+
+
+def test_calibration_regressions_reject_nonconvergence(monkeypatch) -> None:
+    original_fit = calibration_module.sm.GLM.fit
+
+    def fit_without_iterations(self, *args, **kwargs):
+        kwargs["maxiter"] = 0
+        return original_fit(self, *args, **kwargs)
+
+    monkeypatch.setattr(calibration_module.sm.GLM, "fit", fit_without_iterations)
+    outcome = pd.Series(([0] * 90) + ([1] * 10))
+    probability = pd.Series(np.linspace(0.02, 0.25, 100))
+    for result in (
+        fit_calibration_in_the_large(outcome, probability),
+        fit_calibration_slope(outcome, probability),
+    ):
+        assert result.succeeded is False
+        assert any("converge" in warning.lower() for warning in result.warnings)
+
+
+def test_fit_model_preserves_warning_emitted_before_exception(monkeypatch, model_frame) -> None:
+    def warn_then_raise(self, *args, **kwargs):
+        warnings.warn("specific Hessian diagnostic", RuntimeWarning)
+        raise ValueError("forced fit failure")
+
+    monkeypatch.setattr(calibration_module.sm.Logit, "fit", warn_then_raise)
+    train = model_frame.loc[model_frame["temporal_split"].eq("train")]
+    with pytest.raises(ModelFitError) as captured:
+        fit_model(train, "M1", CalibrationModelConfig.from_mapping(valid_model_config()))
+    joined = " ".join(captured.value.diagnostics)
+    assert "specific Hessian diagnostic" in joined
+    assert "forced fit failure" in joined
+
+
+def test_calibration_preserves_warning_emitted_before_exception(monkeypatch) -> None:
+    def warn_then_raise(self, *args, **kwargs):
+        warnings.warn("specific separation diagnostic", RuntimeWarning)
+        raise ValueError("forced calibration failure")
+
+    monkeypatch.setattr(calibration_module.sm.GLM, "fit", warn_then_raise)
+    result = fit_calibration_in_the_large(
+        pd.Series([0, 0, 1, 1]), pd.Series([0.1, 0.2, 0.7, 0.8])
+    )
+    joined = " ".join(result.warnings)
+    assert result.succeeded is False
+    assert "specific separation diagnostic" in joined
+    assert "forced calibration failure" in joined
 
 
 def test_analysis_fits_exact_hierarchy_without_automatic_winner(model_frame) -> None:
@@ -498,6 +564,9 @@ def test_report_contains_mandatory_methodological_statements(model_frame) -> Non
     assert "Average Precision (AP)" in report
     assert "PR-AUC" not in report
     assert "offset" in report.lower()
+    assert "Log-likelihood" in report
+    assert "AIC" in report
+    assert "BIC" in report
 
 
 def test_phase3b_documentation_preserves_model_hierarchy_and_boundaries() -> None:
