@@ -86,7 +86,7 @@ The module should define immutable, typed structures such as:
 - `SensitivityFitResult`: coefficients, clustered inference, metrics, calibration diagnostics, convergence state, and warnings for one specification;
 - `Phase3CRobustnessResult`: the four stability tables, frozen-reference checks, integrity results, documentation metadata, and no-selection markers.
 
-Calculation, validation, serialization, and Markdown rendering should remain separate. There will be no field such as `selected_model`, `winning_specification`, `final_price_coefficient`, `final_delivery_coefficient`, or `simulator_coefficient` other than an explicit `None`/not-selected assertion if useful for validation.
+Calculation, validation, serialization, and Markdown rendering should remain separate. No result field may encode model selection, recommendation, promotion, a final behavioural coefficient, or a simulator coefficient.
 
 ## Reusable components and ownership
 
@@ -134,7 +134,7 @@ The implementation must instantiate only the following families. The anchor resu
 - outcome C180: `repeat_within_180d`;
 - frozen persisted Phase 3A 20% split.
 
-The anchor must reproduce the Phase 3B M1 population, coefficients, metrics, and warning state within deterministic numerical tolerance before sensitivity results are accepted.
+The anchor must reproduce the Phase 3B M1 result before sensitivity results are accepted. Row identities and counts must match exactly. Coefficient term names and output schema must match exactly. Fit, convergence, and warning state must have exact semantic equality. Numerical coefficients, metrics, and calibration values must satisfy `rtol = 1e-9` and `atol = 1e-12`. These tolerances are frozen and must not be loosened automatically after a failure. Any mismatch is a hard stop requiring researcher review.
 
 ### Price family
 
@@ -185,7 +185,11 @@ Only retained train rows enter fitting. Retained holdout rows enter prediction a
 
 ## Horizon population construction
 
-Horizon analysis cannot use the Phase 3A calibration CSV as its only row source because that artifact is conditioned on 180-day observability. It will instead construct a diagnostic in-memory foundation as follows:
+Horizon analysis cannot use the Phase 3A calibration CSV as its only row source because that artifact is conditioned on 180-day observability. The category-reference universe must be independent of the selected outcome horizon. The required conceptual sequence is:
+
+`historical item stream -> strictly-prior category reference -> production A0 category-relative price -> horizon-specific observability/cohort filtering`
+
+No 90-, 180-, or 270-day observability filter may be applied before the category reference and production A0 feature have been constructed. The in-memory foundation is therefore built as follows:
 
 1. Load `data/processed/olist_historical_feature_foundation.csv` and retain Phase 1B's tested horizon observability and outcome fields unchanged.
 2. Load `data/processed/olist_temporal_index.csv` and the raw order-item/product tables only to reproduce category item membership.
@@ -193,7 +197,7 @@ Horizon analysis cannot use the Phase 3A calibration CSV as its only row source 
 4. Call Phase 3A `build_calibration_candidates` to attach the frozen primary and declared sensitivity fields.
 5. Preserve row identity with `customer_unique_id`, `episode_index`, and `index_timestamp`; assert one-to-one episode keys and unchanged outcome values.
 
-Category history is constructed once from all temporally ordered eligible item observations. Each row's reference still uses only strictly earlier episode-start timestamps, excluding current, simultaneous, and future observations. Horizon filtering occurs after this leakage-safe reference construction; otherwise category history would incorrectly depend on the chosen outcome cohort.
+Category history is constructed once from the exact tested Phase 2C/Phase 3A historical item stream and reference logic before any horizon-specific cohort filtering. Each row's reference uses only strictly earlier episode-start timestamps, excluding current, simultaneous, and future observations. The identical pre-filter reference universe supplies A0 for every horizon analysis. Horizon filtering occurs only after the production A0 feature exists; the selected outcome horizon must never change a row's historical category reference.
 
 ### Native-horizon cohorts
 
@@ -343,8 +347,9 @@ Each of the four generated CSVs contains one row per pre-specified fit and uses 
 - `holdout_positive_rate`, `holdout_mean_predicted_probability`, `calibration_difference`;
 - `calibration_intercept`, `calibration_intercept_succeeded`, `calibration_slope`, `calibration_slope_succeeded`;
 - `fit_succeeded`, `converged`, `warning_count`, `warnings`;
-- `same_price_sign_as_anchor`, `same_delivery_sign_as_anchor`, and zero/interval-overlap descriptors where meaningful;
-- `selected_as_primary`, which must be true only for the frozen anchor and must never be derived from metrics.
+- `same_price_sign_as_anchor`, `same_delivery_sign_as_anchor`, and zero/interval-overlap descriptors where meaningful.
+
+`is_anchor` is the only field used to identify the frozen Phase 3B reference. Output schemas, result objects, reports, and configuration must not introduce fields or concepts named `selected_*`, `winner`, `rank`, `score`, or `recommended_model`.
 
 The price table contains A0/A1/A2; the delivery table B0/B1/B2; the horizon table contains native and common rows for C90/C180/C270; and the temporal table contains T10/T15/T20/T25. Column definitions and sign conventions must be documented in the report and `docs/data_dictionary.md` under generated analytical outputs, not as fields in the calibration dataset.
 
@@ -437,7 +442,7 @@ The later implementation must follow test-driven development with deterministic 
 - no recalibration of predictions;
 - exact four-CSV schemas and Markdown rendering;
 - protected input and Phase 3B result hash checks;
-- no selection/ranking fields that can promote an alternative;
+- no fields or concepts named `selected_*`, `winner`, `rank`, `score`, or `recommended_model`;
 - no full-data refit, simulator coefficient selection, interaction search, class balancing, or threshold tuning;
 - preservation of the complete existing test suite.
 
@@ -479,7 +484,7 @@ These are researcher decisions after Phase 3C evidence is reviewed.
 
 Phase 3C implementation will be acceptable only when:
 
-1. The frozen Phase 3B M1 reference is reproduced before sensitivity evidence is accepted.
+1. The frozen Phase 3B M1 reference is reproduced before sensitivity evidence is accepted: row identities/counts and term/schema/state match exactly, while numerical values satisfy the frozen `rtol = 1e-9` and `atol = 1e-12` tolerances without automatic relaxation.
 2. The exact one-at-a-time registry is enforced and no combinatorial search exists.
 3. Price sensitivity changes only price; delivery sensitivity changes only delivery; horizon sensitivity changes only outcome/cohort; temporal sensitivity changes only cutoff.
 4. Native horizon cohorts use the tested horizon-specific observability fields and H-day purges.
