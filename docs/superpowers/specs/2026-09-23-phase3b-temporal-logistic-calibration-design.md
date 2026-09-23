@@ -109,15 +109,15 @@ Metrics are calculated separately for train and holdout:
 - sample size and positive count;
 - observed positive rate;
 - mean predicted probability;
-- calibration-in-the-large difference, defined as mean predicted probability minus observed positive rate;
+- simple prevalence/calibration difference, defined as mean predicted probability minus observed positive rate;
 - Brier score;
 - log loss;
 - ROC-AUC;
-- average precision, reported as PR-AUC context for the imbalanced outcome.
+- Average Precision (AP), used as the primary precision-recall ranking metric for the imbalanced outcome.
 
 NumPy owns Brier score and log loss. Log loss uses a documented epsilon solely to avoid evaluating `log(0)`; stored model probabilities remain unchanged.
 
-`scikit-learn` is used only for `roc_auc_score` and `average_precision_score`. It is not used for fitting, preprocessing, splitting, calibration, class balancing, threshold selection, or model selection. Metrics that are undefined because a split contains only one outcome class are returned as undefined with an explicit diagnostic rather than forced to a number.
+`scikit-learn` is used only for `roc_auc_score` and `average_precision_score`. The numerical result from `average_precision_score` is labelled **Average Precision (AP)**, not literal trapezoidal PR-AUC. No additional precision-recall curve integration is performed. Scikit-learn is not used for fitting, preprocessing, splitting, calibration, class balancing, threshold selection, or model selection. Metrics that are undefined because a split contains only one outcome class are returned as undefined with an explicit diagnostic rather than forced to a number.
 
 M0 supplies the prevalence-only context. Model comparison is descriptive and includes train log-likelihood, AIC, BIC, and holdout probability metrics. It never declares or applies an automatic winner.
 
@@ -131,11 +131,15 @@ For M1 and M2 holdout predictions, Phase 3B creates an in-memory calibration tab
 - observed positive count;
 - observed positive rate.
 
-Phase 3B also attempts a descriptive calibration model on holdout outcomes:
+Phase 3B distinguishes three calibration quantities:
+
+1. The simple prevalence/calibration difference is `mean predicted probability - observed positive rate`. This is a direct descriptive difference, not a regression intercept.
+2. Calibration-in-the-large is estimated with a logistic model in which `logit(predicted probability)` is an offset whose coefficient is fixed at 1. The fitted intercept is reported as the calibration intercept.
+3. The calibration slope is estimated jointly with an intercept from the descriptive calibration model:
 
 `logit(observed outcome) ~ intercept + slope * logit(train-fitted predicted probability)`
 
-The calibration intercept and slope are diagnostic only. They do not alter, rescale, replace, or recalibrate predictions. Probability clipping for the diagnostic logit is documented. Sparse outcomes, separation, non-convergence, or singularity produce an explicit graceful-failure result rather than an alternative method.
+The offset calibration intercept and joint-model intercept/slope are reported separately. All are diagnostic only. They do not alter, rescale, replace, or recalibrate predictions. Probability clipping for each diagnostic logit is documented. Sparse outcomes, separation, non-convergence, singularity, or non-finite estimates produce explicit graceful-failure results and surfaced numerical warnings rather than an alternative method.
 
 No isotonic, Platt, or other recalibration is performed.
 
