@@ -10,7 +10,7 @@ The project is **not a Malaysian sales prediction system**. A later phase will u
 
 ## Current status
 
-**Phase 2C — Behavioural price/delivery feature-design diagnostic implemented.** Binary history-state segmentation is frozen as `first_purchase` versus `returning`; classic RFM was evaluated but not adopted. Log absolute price and leakage-controlled historical-category log-relative price are co-primary price candidates. Signed delivery difference, late-only penalty, and binary late are the main delivery candidates. No final price or delivery representation is selected, and calibration has not started.
+**Phase 3B — Temporal logistic proxy calibration implemented.** M1 is the primary behavioural model using historical-category log-relative price and signed delivery difference. M2 is an extended history-state specification evaluated cautiously because returning-state positive events are sparse. Both use the frozen chronological train/holdout design, coefficients remain associative proxy parameters, and the final full-data refit has not been performed.
 
 ## Repository structure
 
@@ -122,3 +122,19 @@ python -m sme_sim.data.behavioural_feature_design
 ```
 
 This reads the Phase 2A foundation, reuses Phase 1B episode membership for leakage-controlled category histories, and writes the Git-ignored `outputs/reports/olist_behavioural_feature_design_audit.md`. All price and delivery transformations remain diagnostic; the command does not create a calibration dataset or select a final feature.
+
+## Build the Phase 3A calibration dataset
+
+```bash
+python -m sme_sim.data.calibration_dataset
+```
+
+This uses the version-controlled design in `configs/calibration_design.yaml`, reuses the tested Phase 2C strictly-prior category-reference helpers, and writes the Git-ignored `data/processed/olist_calibration_dataset.csv` and `outputs/reports/olist_calibration_dataset_audit.md`. The primary category-relative price requires at least five strictly prior category observations. The temporal split is chronological: the latest 20% timestamp defines holdout, timestamp ties remain together, and pre-holdout rows whose 180-day labels would not yet be observable are purged. No regression, coefficient estimation, standardization, or model evaluation is performed.
+
+## Run the Phase 3B temporal logistic calibration
+
+```bash
+python -m sme_sim.data.logistic_calibration
+```
+
+This reads the frozen Phase 3A calibration artifact without rebuilding it. Ordinary maximum-likelihood M0, M1, and M2 logistic models are fitted only on `train` rows, with customer-clustered inference; `holdout` rows are used only for prediction and evaluation, and `purged` rows remain descriptive. The run writes Git-ignored coefficient, metric, calibration-table, and Markdown audit outputs. No class balancing, random split, threshold tuning, automatic model replacement, prediction recalibration, or final full-data refit is performed.

@@ -2,4 +2,5 @@ numpy
 pandas
 PyYAML
 pytest
-
+scikit-learn
+statsmodels

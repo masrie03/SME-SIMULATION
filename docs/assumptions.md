@@ -52,3 +52,27 @@ Customers may contribute multiple eligible episode-level observations. Later reg
 - Log absolute episode price and historical-category log-relative price remain co-primary diagnostic candidates; neither is selected as the final price representation.
 - Signed delivery difference, late-only penalty, and binary late remain the main delivery candidates; no final delivery representation is selected.
 - No calibration coefficients, regression model, behavioural probability equation, or scenario experiment is introduced in Phase 2C.
+
+## Phase 3A frozen calibration and validation design
+
+- The primary outcome is `repeat_within_180d`.
+- The primary predictors are `category_log_relative_price`, `signed_delivery_difference_days`, and `history_state_returning`. No additional predictor or interaction is added automatically.
+- Production category-relative price reuses the Phase 2C expanding category median based on strictly earlier episode-start timestamps. An item contributes only when at least five strictly prior category observations exist; the episode feature is the median of valid item log-relative prices. Missing episode values remain missing without fallback or imputation.
+- Signed delivery difference is the primary delivery representation in natural days. Late-only days and binary late are retained only as sensitivity fields.
+- The holdout boundary is derived from the primary complete-case population at the timestamp beginning the latest 20% of chronologically ordered observations. All rows sharing the boundary timestamp enter holdout.
+- Training requires `index_timestamp + 180 days <= holdout_start_timestamp`. Earlier rows whose label windows cross the boundary form a purged temporal gap and enter neither training nor holdout.
+- Category references for a holdout row may use earlier transactions within the holdout calendar period when those transactions strictly precede that row's episode start. Same-time and future observations remain prohibited.
+- The real Phase 3A split yields fewer than 500 training positives. The 20% rule is not changed automatically; this diagnostic requires review before Phase 3B.
+- Predictors remain in their natural units. No regression, coefficient estimation, standardization, random split, model evaluation, or Phase 3B functionality is implemented in Phase 3A.
+
+## Phase 3B temporal logistic proxy calibration
+
+- M1 is the pre-specified primary behavioural model using category log-relative price and signed delivery difference. M2 is an extended/sensitivity model adding returning history state; fit metrics do not automatically replace M1.
+- Coefficients use ordinary, unpenalized maximum-likelihood logistic regression on natural predictor scales. Primary uncertainty summaries use customer-clustered robust inference by `customer_unique_id`.
+- There is no class rebalancing, class weighting, oversampling, undersampling, SMOTE, random split, interaction, threshold tuning, or automatic estimator substitution.
+- Only frozen `train` rows enter fitting. Frozen `holdout` rows enter prediction and evaluation only, while `purged` rows are descriptive only.
+- Average Precision (AP), not literal trapezoidal PR-AUC, is the primary precision-recall ranking diagnostic for the imbalanced outcome.
+- The simple mean-prediction prevalence difference, offset-based calibration-in-the-large intercept, and joint calibration intercept/slope are separate diagnostics. They do not alter or recalibrate predictions.
+- M2 contains only nine returning-state positive outcomes in training. Its history-state coefficient is treated as potentially unstable and is not promoted to a primary simulator parameter in Phase 3B.
+- The Phase 3A calibration dataset and design configuration remain read-only and are hash-verified around the real Phase 3B run.
+- No final full-data coefficient refit, final simulator model, causal interpretation, or Phase 3C functionality is introduced.

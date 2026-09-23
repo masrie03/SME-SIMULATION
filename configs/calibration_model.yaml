@@ -1,0 +1,26 @@
+primary_model: M1
+
+models:
+  M0:
+    features: []
+  M1:
+    features:
+      - category_log_relative_price
+      - signed_delivery_difference_days
+  M2:
+    features:
+      - category_log_relative_price
+      - signed_delivery_difference_days
+      - history_state_returning
+
+outcome: repeat_within_180d
+training_split: train
+evaluation_split: holdout
+cluster_variable: customer_unique_id
+estimator: ordinary_mle_logit
+class_rebalancing: none
+standardization: none
+random_split: false
+threshold_tuning: none
+interactions: none
+full_data_refit: false

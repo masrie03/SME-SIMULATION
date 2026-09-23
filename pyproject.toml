@@ -12,6 +12,8 @@ dependencies = [
     "numpy",
     "pandas",
     "PyYAML",
+    "scikit-learn",
+    "statsmodels",
 ]
 
 [project.optional-dependencies]
@@ -24,4 +26,3 @@ where = ["src"]
 addopts = "-ra"
 testpaths = ["tests"]
 pythonpath = ["src"]
-

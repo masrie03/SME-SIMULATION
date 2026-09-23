@@ -1,0 +1,29 @@
+primary_outcome: repeat_within_180d
+
+primary_features:
+  - category_log_relative_price
+  - signed_delivery_difference_days
+  - history_state_returning
+
+category_reference:
+  statistic: median
+  minimum_prior_observations: 5
+  episode_aggregation: median
+  temporal_rule: strictly_prior_episode_start
+
+temporal_validation:
+  holdout_fraction: 0.20
+  outcome_horizon_days: 180
+  require_training_label_observable_before_holdout: true
+
+sensitivity_features:
+  price:
+    - log_index_episode_item_price_total
+    - log_index_episode_total_paid_proxy
+  delivery:
+    - delivery_late_only_days
+    - delivery_binary_late
+
+sensitivity_outcomes:
+  - repeat_within_90d
+  - repeat_within_270d

@@ -150,3 +150,25 @@ Undefined previous-episode characteristics remain missing. Cumulative monetary f
 | `repeat_within_270d` | Nullable sensitivity label under the corresponding 270-day rule. |
 
 Right-censored primary-index-eligible observations retain missing outcomes in the Phase 2A artifact. RFM segments, relative/effective or normalized price, model predictions, and regression fields are not implemented.
+
+## Phase 3A calibration-dataset fields
+
+The Phase 3A artifact contains only complete cases for the frozen primary outcome and three primary predictors. Sensitivity fields do not determine row inclusion. No prediction, coefficient, standardized feature, or random split is included.
+
+| Role | Field | Definition |
+| --- | --- | --- |
+| State | `history_state` | Frozen readable state: `first_purchase` when `prior_episode_count == 0`, otherwise `returning`. |
+| Primary predictor | `history_state_returning` | Numeric encoding: 0 for `first_purchase`, 1 for `returning`; equal to 1 if and only if `prior_episode_count >= 1`. |
+| Primary predictor | `category_log_relative_price` | Episode median of item-level `log(item_price / strictly_prior_category_median_price)`. Only items with at least five strictly prior category observations contribute. |
+| Primary predictor | `signed_delivery_difference_days` | Leakage-safe episode maximum of constituent-order actual-minus-estimated delivery days. Negative is early, zero is on time, and positive is late. |
+| Price sensitivity | `log_index_episode_item_price_total` | Natural logarithm of the positive index-episode item-price total. Not part of the primary specification. |
+| Price sensitivity | `log_index_episode_total_paid_proxy` | Natural logarithm of positive item-price-plus-freight total. Not part of the primary specification. |
+| Delivery sensitivity | `delivery_late_only_days` | `max(signed_delivery_difference_days, 0)`. Not part of the primary specification. |
+| Delivery sensitivity | `delivery_binary_late` | 1 when signed delivery difference is positive, otherwise 0. Not part of the primary specification. |
+| Reference audit | `category_reference_min_prior_count_used` | Frozen production minimum of five for episodes with an available production category reference. |
+| Reference audit | `category_reference_available` | Whether the episode has at least one valid item-relative price under the five-prior-observation rule. |
+| Reference audit | `category_reference_valid_item_count` | Number of episode items contributing to the production episode median. |
+| Reference audit | `category_reference_minimum_observed_prior_count` | Smallest strictly-prior category observation count among contributing episode items. |
+| Temporal validation | `temporal_split` | Exactly `train`, `purged`, or `holdout`. Holdout begins at the timestamp starting the latest 20% of complete cases; train labels must finish their 180-day window by that boundary. |
+
+The artifact also retains identity, `prior_episode_count`, primary observability/follow-up fields, and the 90-/270-day outcome and follow-up sensitivity fields from earlier phases. The `purged` rows remain in the artifact for auditability but must enter neither primary training nor holdout evaluation.
