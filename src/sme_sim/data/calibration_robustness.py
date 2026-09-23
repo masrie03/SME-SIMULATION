@@ -6,7 +6,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
+import numpy as np
+import pandas as pd
+
 from sme_sim.config import load_yaml_config
+from sme_sim.data.calibration_dataset import (
+    CalibrationDesign,
+    assign_temporal_split,
+    build_calibration_candidates,
+    build_production_category_features,
+    derive_holdout_start,
+    validate_temporal_split,
+)
 
 
 PRICE_ALTERNATIVES = {
@@ -46,6 +57,26 @@ class SensitivitySpecification:
     outcome_horizon_days: int
     holdout_fraction: float
     is_anchor: bool = False
+
+
+class AnchorReproductionError(RuntimeError):
+    """A frozen upstream population or result was not reproduced exactly."""
+
+
+@dataclass(frozen=True)
+class RobustnessCohort:
+    specification_id: str
+    cohort_type: str
+    outcome: str
+    outcome_horizon_days: int
+    purge_horizon_days: int
+    holdout_fraction: float
+    holdout_start_timestamp: pd.Timestamp
+    assigned: pd.DataFrame
+    train: pd.DataFrame
+    purged: pd.DataFrame
+    holdout: pd.DataFrame
+    safeguards: dict[str, bool]
 
 
 @dataclass(frozen=True)
@@ -306,3 +337,208 @@ def validate_one_at_a_time(
     raise ValueError(
         f"{specification.specification_id} must change exactly one robustness dimension"
     )
+
+
+def build_horizon_foundation(
+    historical_features: pd.DataFrame,
+    category_items: pd.DataFrame,
+    design: CalibrationDesign,
+) -> pd.DataFrame:
+    """Build production features before applying any outcome-horizon filter."""
+    outcomes = (
+        "repeat_within_90d",
+        "repeat_within_180d",
+        "repeat_within_270d",
+    )
+    keys = ["customer_unique_id", "episode_index"]
+    missing = sorted(set([*keys, *outcomes]) - set(historical_features.columns))
+    if missing:
+        raise ValueError(f"Historical feature foundation missing columns: {missing}")
+    _, episode_features = build_production_category_features(
+        category_items,
+        minimum_prior=design.category_reference.minimum_prior_observations,
+    )
+    candidates = build_calibration_candidates(
+        historical_features,
+        episode_features,
+        minimum_prior=design.category_reference.minimum_prior_observations,
+    )
+    expected = historical_features.set_index(keys)[list(outcomes)].sort_index()
+    actual = candidates.set_index(keys)[list(outcomes)].sort_index()
+    try:
+        pd.testing.assert_frame_equal(actual, expected)
+    except AssertionError as error:
+        raise AnchorReproductionError(
+            "Phase 1B outcome fields changed during horizon-foundation construction"
+        ) from error
+    return candidates
+
+
+def _cohort_from_assigned(
+    assigned: pd.DataFrame,
+    *,
+    specification_id: str,
+    cohort_type: str,
+    outcome: str,
+    outcome_horizon_days: int,
+    purge_horizon_days: int,
+    holdout_fraction: float,
+    holdout_start: pd.Timestamp,
+    safeguards: dict[str, bool],
+) -> RobustnessCohort:
+    labels = pd.to_numeric(assigned[outcome], errors="raise")
+    if labels.isna().any() or not labels.isin([0, 1]).all():
+        raise ValueError(f"{outcome} must be non-missing and binary after cohort selection")
+    output = assigned.copy(deep=True)
+    output[outcome] = labels.astype(int)
+    return RobustnessCohort(
+        specification_id=specification_id,
+        cohort_type=cohort_type,
+        outcome=outcome,
+        outcome_horizon_days=outcome_horizon_days,
+        purge_horizon_days=purge_horizon_days,
+        holdout_fraction=holdout_fraction,
+        holdout_start_timestamp=pd.Timestamp(holdout_start),
+        assigned=output,
+        train=output.loc[output["temporal_split"].eq("train")].copy(),
+        purged=output.loc[output["temporal_split"].eq("purged")].copy(),
+        holdout=output.loc[output["temporal_split"].eq("holdout")].copy(),
+        safeguards=dict(safeguards),
+    )
+
+
+def build_native_horizon_cohort(
+    foundation: pd.DataFrame,
+    horizon_days: int,
+    holdout_fraction: float = 0.20,
+) -> RobustnessCohort:
+    if horizon_days not in (90, 180, 270):
+        raise ValueError("Native horizon must be one of 90, 180, or 270 days")
+    followup = f"full_followup_{horizon_days}d"
+    outcome = f"repeat_within_{horizon_days}d"
+    required = {
+        "primary_index_eligible",
+        followup,
+        outcome,
+        "index_timestamp",
+        "category_log_relative_price",
+        "signed_delivery_difference_days",
+    }
+    missing = sorted(required - set(foundation.columns))
+    if missing:
+        raise ValueError(f"Horizon foundation missing columns: {missing}")
+    eligible = (
+        foundation["primary_index_eligible"].eq(True)  # noqa: E712
+        & foundation[followup].eq(True)  # noqa: E712
+        & foundation[
+            ["category_log_relative_price", "signed_delivery_difference_days"]
+        ].notna().all(axis=1)
+    )
+    complete = foundation.loc[eligible].copy()
+    if complete.empty:
+        raise ValueError(f"Native {horizon_days}-day complete-case cohort is empty")
+    holdout_start = derive_holdout_start(complete["index_timestamp"], holdout_fraction)
+    assigned = assign_temporal_split(complete, holdout_start, horizon_days)
+    safeguards = validate_temporal_split(assigned, holdout_start, horizon_days)
+    return _cohort_from_assigned(
+        assigned,
+        specification_id=f"C{horizon_days}",
+        cohort_type="native",
+        outcome=outcome,
+        outcome_horizon_days=horizon_days,
+        purge_horizon_days=horizon_days,
+        holdout_fraction=holdout_fraction,
+        holdout_start=holdout_start,
+        safeguards=safeguards,
+    )
+
+
+def build_common_horizon_cohorts(
+    foundation: pd.DataFrame,
+    holdout_fraction: float = 0.20,
+) -> dict[int, RobustnessCohort]:
+    outcomes = [f"repeat_within_{horizon}d" for horizon in (90, 180, 270)]
+    required = {
+        "primary_index_eligible",
+        "full_followup_270d",
+        "index_timestamp",
+        "category_log_relative_price",
+        "signed_delivery_difference_days",
+        *outcomes,
+    }
+    missing = sorted(required - set(foundation.columns))
+    if missing:
+        raise ValueError(f"Horizon foundation missing columns: {missing}")
+    eligible = (
+        foundation["primary_index_eligible"].eq(True)  # noqa: E712
+        & foundation["full_followup_270d"].eq(True)  # noqa: E712
+        & foundation[
+            ["category_log_relative_price", "signed_delivery_difference_days"]
+        ].notna().all(axis=1)
+    )
+    complete = foundation.loc[eligible].copy()
+    if complete.empty:
+        raise ValueError("Common 270-day-observable complete-case cohort is empty")
+    if complete[outcomes].isna().any().any():
+        raise ValueError("Common cohort requires non-missing 90/180/270-day labels")
+    holdout_start = derive_holdout_start(complete["index_timestamp"], holdout_fraction)
+    assigned = assign_temporal_split(complete, holdout_start, 270)
+    safeguards = validate_temporal_split(assigned, holdout_start, 270)
+    return {
+        horizon: _cohort_from_assigned(
+            assigned,
+            specification_id=f"C{horizon}",
+            cohort_type="common_270_observable",
+            outcome=f"repeat_within_{horizon}d",
+            outcome_horizon_days=horizon,
+            purge_horizon_days=270,
+            holdout_fraction=holdout_fraction,
+            holdout_start=holdout_start,
+            safeguards=safeguards,
+        )
+        for horizon in (90, 180, 270)
+    }
+
+
+def verify_native_180_reproduction(
+    native: RobustnessCohort,
+    production: pd.DataFrame,
+) -> None:
+    if native.outcome_horizon_days != 180 or native.cohort_type != "native":
+        raise ValueError("Native C180 reproduction requires the native 180-day cohort")
+    identity = [
+        "customer_unique_id",
+        "episode_index",
+        "index_timestamp",
+        "temporal_split",
+    ]
+    features = [
+        "category_log_relative_price",
+        "signed_delivery_difference_days",
+    ]
+    expected = native.assigned[identity + features].copy()
+    actual = production[identity + features].copy()
+    for frame in (expected, actual):
+        frame["index_timestamp"] = pd.to_datetime(
+            frame["index_timestamp"], errors="raise", format="mixed"
+        )
+    expected = expected.sort_values(identity, kind="mergesort").reset_index(drop=True)
+    actual = actual.sort_values(identity, kind="mergesort").reset_index(drop=True)
+    try:
+        pd.testing.assert_frame_equal(actual[identity], expected[identity])
+    except AssertionError as error:
+        raise AnchorReproductionError(
+            "Native C180 identity or temporal_split differs from Phase 3A production"
+        ) from error
+    for feature in features:
+        try:
+            np.testing.assert_allclose(
+                actual[feature].to_numpy(dtype=float),
+                expected[feature].to_numpy(dtype=float),
+                rtol=1e-9,
+                atol=1e-12,
+            )
+        except AssertionError as error:
+            raise AnchorReproductionError(
+                f"Native C180 {feature} differs from Phase 3A production"
+            ) from error

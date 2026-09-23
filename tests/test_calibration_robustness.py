@@ -2,14 +2,22 @@
 
 from dataclasses import replace
 
+import numpy as np
+import pandas as pd
 import pytest
 
 from sme_sim.data.calibration_robustness import (
     APPROVED_OUTPUT_COLUMNS,
+    AnchorReproductionError,
     RobustnessDesign,
+    build_common_horizon_cohorts,
+    build_horizon_foundation,
+    build_native_horizon_cohort,
     build_specification_registry,
     validate_one_at_a_time,
+    verify_native_180_reproduction,
 )
+from sme_sim.data.calibration_dataset import CalibrationDesign
 
 
 def design_mapping() -> dict:
@@ -125,3 +133,152 @@ def test_design_rejects_relaxed_anchor_tolerances() -> None:
 
     with pytest.raises(ValueError, match="anchor_rtol"):
         RobustnessDesign.from_mapping(values)
+
+
+@pytest.fixture
+def horizon_features() -> pd.DataFrame:
+    starts = pd.date_range("2019-01-01", periods=14, freq="40D")
+    full_270 = [True] * 9 + [False] * 5
+    full_180 = [True] * 11 + [False] * 3
+    return pd.DataFrame(
+        {
+            "customer_unique_id": [f"u{i}" for i in range(13)] + ["ninety_only"],
+            "episode_index": [1] * 14,
+            "index_timestamp": starts + pd.Timedelta(days=10),
+            "primary_index_eligible": True,
+            "primary_outcome_observable": full_180,
+            "full_followup_90d": True,
+            "full_followup_180d": full_180,
+            "full_followup_270d": full_270,
+            "repeat_within_90d": pd.array([i % 5 == 0 for i in range(14)], dtype="Int64"),
+            "repeat_within_180d": pd.array(
+                [int(i % 4 == 0) if full_180[i] else pd.NA for i in range(14)],
+                dtype="Int64",
+            ),
+            "repeat_within_270d": pd.array(
+                [int(i % 3 == 0) if full_270[i] else pd.NA for i in range(14)],
+                dtype="Int64",
+            ),
+            "prior_episode_count": [0] * 10 + [1] * 4,
+            "index_episode_item_price_total": [float(10 + i) for i in range(14)],
+            "index_episode_freight_total": [2.0] * 14,
+            "previous_episode_item_price_total": [pd.NA] * 10 + [15.0] * 4,
+            "prior_cumulative_item_price_total": [0.0] * 10 + [15.0] * 4,
+            "index_episode_actual_delivery_days": [8.0] * 14,
+            "index_episode_max_delivery_difference_days": [float(i % 5 - 2) for i in range(14)],
+        }
+    )
+
+
+@pytest.fixture
+def horizon_items(horizon_features: pd.DataFrame) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "customer_unique_id": horizon_features["customer_unique_id"],
+            "episode_index": horizon_features["episode_index"],
+            "episode_start_timestamp": horizon_features["index_timestamp"] - pd.Timedelta(days=10),
+            "product_category_name": ["category_a"] * 12 + ["category_b", "category_a"],
+            "item_price": [float(10 + i) for i in range(14)],
+        }
+    )
+
+
+@pytest.fixture
+def calibration_design() -> CalibrationDesign:
+    return CalibrationDesign.from_yaml("configs/calibration_design.yaml")
+
+
+def test_historical_category_reference_precedes_every_horizon_filter(
+    horizon_features: pd.DataFrame,
+    horizon_items: pd.DataFrame,
+    calibration_design: CalibrationDesign,
+) -> None:
+    foundation = build_horizon_foundation(
+        horizon_features, horizon_items, calibration_design
+    )
+    native_90 = build_native_horizon_cohort(foundation, 90)
+    native_270 = build_native_horizon_cohort(foundation, 270)
+    shared = native_90.assigned.merge(
+        native_270.assigned,
+        on=["customer_unique_id", "episode_index"],
+        suffixes=("_90", "_270"),
+    )
+
+    assert len(shared) > 0
+    assert np.allclose(
+        shared["category_log_relative_price_90"],
+        shared["category_log_relative_price_270"],
+        rtol=0,
+        atol=0,
+    )
+
+
+def test_native_90_is_not_conditioned_on_180_day_observability(
+    horizon_features: pd.DataFrame,
+    horizon_items: pd.DataFrame,
+    calibration_design: CalibrationDesign,
+) -> None:
+    foundation = build_horizon_foundation(
+        horizon_features, horizon_items, calibration_design
+    )
+    cohort = build_native_horizon_cohort(foundation, 90)
+
+    assert "ninety_only" in set(cohort.assigned["customer_unique_id"])
+
+
+def test_common_cohort_reuses_exact_rows_and_270_day_purge(
+    horizon_features: pd.DataFrame,
+    horizon_items: pd.DataFrame,
+    calibration_design: CalibrationDesign,
+) -> None:
+    foundation = build_horizon_foundation(
+        horizon_features, horizon_items, calibration_design
+    )
+    cohorts = build_common_horizon_cohorts(foundation)
+    identities = [
+        set(
+            zip(
+                cohort.assigned.customer_unique_id,
+                cohort.assigned.episode_index,
+                cohort.assigned.temporal_split,
+            )
+        )
+        for cohort in cohorts.values()
+    ]
+
+    assert identities[0] == identities[1] == identities[2]
+    assert all(cohort.purge_horizon_days == 270 for cohort in cohorts.values())
+
+
+def test_horizon_foundation_preserves_phase1b_outcomes(
+    horizon_features: pd.DataFrame,
+    horizon_items: pd.DataFrame,
+    calibration_design: CalibrationDesign,
+) -> None:
+    result = build_horizon_foundation(
+        horizon_features, horizon_items, calibration_design
+    )
+    keys = ["customer_unique_id", "episode_index"]
+    expected = horizon_features.set_index(keys)[
+        ["repeat_within_90d", "repeat_within_180d", "repeat_within_270d"]
+    ].sort_index()
+    actual = result.set_index(keys)[expected.columns].sort_index()
+
+    pd.testing.assert_frame_equal(actual, expected)
+
+
+def test_native_180_reproduction_requires_exact_identity_split_and_features(
+    horizon_features: pd.DataFrame,
+    horizon_items: pd.DataFrame,
+    calibration_design: CalibrationDesign,
+) -> None:
+    foundation = build_horizon_foundation(
+        horizon_features, horizon_items, calibration_design
+    )
+    native = build_native_horizon_cohort(foundation, 180)
+    production = native.assigned.copy(deep=True)
+    verify_native_180_reproduction(native, production)
+    production.loc[production.index[0], "signed_delivery_difference_days"] += 1
+
+    with pytest.raises(AnchorReproductionError, match="signed_delivery_difference_days"):
+        verify_native_180_reproduction(native, production)
