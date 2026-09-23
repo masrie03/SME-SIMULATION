@@ -18,6 +18,14 @@ from sme_sim.data.calibration_dataset import (
     derive_holdout_start,
     validate_temporal_split,
 )
+from sme_sim.data.logistic_calibration import (
+    CalibrationModelConfig,
+    CoefficientResult,
+    FittedCalibrationModel,
+    ModelDefinition,
+    ModelFitError,
+    fit_model,
+)
 
 
 PRICE_ALTERNATIVES = {
@@ -77,6 +85,21 @@ class RobustnessCohort:
     purged: pd.DataFrame
     holdout: pd.DataFrame
     safeguards: dict[str, bool]
+
+
+@dataclass(frozen=True)
+class SensitivityFitResult:
+    specification_id: str
+    feature_names: tuple[str, ...]
+    fit_succeeded: bool
+    fitted_model: FittedCalibrationModel | None
+    coefficients: dict[str, CoefficientResult]
+    fit_row_ids: tuple[Any, ...]
+    converged: bool | None
+    warnings: tuple[str, ...]
+    failure_message: str | None
+    estimator: str = "ordinary_mle_logit"
+    used_fallback_estimator: bool = False
 
 
 @dataclass(frozen=True)
@@ -678,3 +701,73 @@ def verify_t20_reproduction(
         raise AnchorReproductionError(
             "T20 identity or temporal_split differs from Phase 3A production"
         ) from error
+
+
+def make_phase3b_adapter(
+    specification: SensitivitySpecification,
+    design: RobustnessDesign,
+) -> CalibrationModelConfig:
+    """Create a Phase 3B-compatible in-memory configuration for one fit."""
+    return CalibrationModelConfig(
+        primary_model=specification.specification_id,
+        models={
+            specification.specification_id: ModelDefinition(
+                (specification.price_feature, specification.delivery_feature)
+            )
+        },
+        outcome=specification.outcome,
+        training_split="train",
+        evaluation_split="holdout",
+        cluster_variable=design.cluster_variable,
+        estimator="ordinary_mle_logit",
+        class_rebalancing="none",
+        standardization="none",
+        random_split=False,
+        threshold_tuning="none",
+        interactions="none",
+        full_data_refit=False,
+    )
+
+
+def fit_sensitivity_specification(
+    cohort: RobustnessCohort,
+    specification: SensitivitySpecification,
+    design: RobustnessDesign,
+) -> SensitivityFitResult:
+    """Fit one pre-specified train-only ordinary-MLE sensitivity model."""
+    if not cohort.train["temporal_split"].eq("train").all():
+        raise ValueError("Model fitting accepts train rows only")
+    adapter = make_phase3b_adapter(specification, design)
+    try:
+        fitted = fit_model(
+            cohort.train,
+            specification.specification_id,
+            adapter,
+        )
+    except ModelFitError as error:
+        diagnostics = tuple([str(error), *error.diagnostics])
+        return SensitivityFitResult(
+            specification_id=specification.specification_id,
+            feature_names=(
+                specification.price_feature,
+                specification.delivery_feature,
+            ),
+            fit_succeeded=False,
+            fitted_model=None,
+            coefficients={},
+            fit_row_ids=tuple(cohort.train.index),
+            converged=False,
+            warnings=diagnostics,
+            failure_message=str(error),
+        )
+    return SensitivityFitResult(
+        specification_id=specification.specification_id,
+        feature_names=fitted.feature_names,
+        fit_succeeded=True,
+        fitted_model=fitted,
+        coefficients=dict(fitted.coefficients),
+        fit_row_ids=tuple(fitted.fit_index),
+        converged=fitted.converged,
+        warnings=tuple(fitted.warnings),
+        failure_message=None,
+    )

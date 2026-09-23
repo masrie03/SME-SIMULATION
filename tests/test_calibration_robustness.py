@@ -17,6 +17,8 @@ from sme_sim.data.calibration_robustness import (
     build_native_horizon_cohort,
     build_specification_registry,
     build_temporal_cutoff_cohort,
+    fit_sensitivity_specification,
+    make_phase3b_adapter,
     validate_one_at_a_time,
     verify_native_180_reproduction,
     verify_t20_reproduction,
@@ -407,3 +409,112 @@ def test_t20_reproduction_requires_exact_identity_and_split(
 
     with pytest.raises(AnchorReproductionError, match="T20"):
         verify_t20_reproduction(diagnostic, changed)
+
+
+@pytest.fixture
+def fit_frame() -> pd.DataFrame:
+    rows = []
+    for index in range(360):
+        price = ((index * 17) % 101 - 50) / 25
+        delivery = float((index * 11) % 19 - 9)
+        outcome = int((index * 7) % 29 < 5)
+        split = "train" if index < 221 else "purged" if index < 280 else "holdout"
+        rows.append(
+            {
+                "customer_unique_id": f"fit_{index % 80}",
+                "episode_index": index // 80 + 1,
+                "index_timestamp": pd.Timestamp("2017-01-01") + pd.Timedelta(days=3 * index),
+                "history_state": "returning" if index % 5 == 0 else "first_purchase",
+                "history_state_returning": int(index % 5 == 0),
+                "category_log_relative_price": price,
+                "log_index_episode_item_price_total": price + 3,
+                "log_index_episode_total_paid_proxy": price + 3.2,
+                "signed_delivery_difference_days": delivery,
+                "delivery_late_only_days": max(delivery, 0),
+                "delivery_binary_late": int(delivery > 0),
+                "repeat_within_180d": outcome,
+                "temporal_split": split,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def test_sensitivity_fit_uses_ordinary_mle_and_clustered_inference(
+    fit_frame: pd.DataFrame,
+) -> None:
+    design = RobustnessDesign.from_mapping(design_mapping())
+    spec = _registry_spec("price", "A0")
+    cohort = build_frozen_split_cohort(fit_frame, spec)
+    result = fit_sensitivity_specification(cohort, spec, design)
+
+    assert result.fit_succeeded
+    assert result.estimator == "ordinary_mle_logit"
+    assert result.used_fallback_estimator is False
+    assert result.coefficients[spec.price_feature].clustered_se is not None
+    assert result.fit_row_ids == tuple(cohort.train.index)
+
+
+def test_phase3b_adapter_is_in_memory_and_keeps_frozen_estimator() -> None:
+    design = RobustnessDesign.from_mapping(design_mapping())
+    spec = _registry_spec("delivery", "B1")
+    adapter = make_phase3b_adapter(spec, design)
+
+    assert adapter.primary_model == "B1"
+    assert adapter.models["B1"].features == (
+        "category_log_relative_price",
+        "delivery_late_only_days",
+    )
+    assert adapter.estimator == "ordinary_mle_logit"
+    assert adapter.class_rebalancing == "none"
+
+
+def test_singular_fit_is_surfaced_without_fallback_and_other_fit_can_continue(
+    fit_frame: pd.DataFrame,
+) -> None:
+    design = RobustnessDesign.from_mapping(design_mapping())
+    spec = _registry_spec("price", "A0")
+    singular = fit_frame.copy(deep=True)
+    singular["signed_delivery_difference_days"] = 0.0
+    failed = fit_sensitivity_specification(
+        build_frozen_split_cohort(singular, spec), spec, design
+    )
+    passed = fit_sensitivity_specification(
+        build_frozen_split_cohort(fit_frame, spec), spec, design
+    )
+
+    assert failed.fit_succeeded is False
+    assert any("singular" in warning.lower() for warning in failed.warnings)
+    assert failed.used_fallback_estimator is False
+    assert passed.fit_succeeded is True
+
+
+def test_separation_is_surfaced_without_estimator_substitution(
+    fit_frame: pd.DataFrame,
+) -> None:
+    design = RobustnessDesign.from_mapping(design_mapping())
+    spec = _registry_spec("price", "A0")
+    separated = fit_frame.copy(deep=True)
+    train = separated["temporal_split"].eq("train")
+    separated.loc[train, "repeat_within_180d"] = (
+        separated.loc[train, "category_log_relative_price"] > 0
+    ).astype(int)
+    result = fit_sensitivity_specification(
+        build_frozen_split_cohort(separated, spec), spec, design
+    )
+
+    assert result.used_fallback_estimator is False
+    assert result.estimator == "ordinary_mle_logit"
+    assert result.fit_succeeded is False or result.warnings
+
+
+def test_fitting_rejects_non_train_rows(fit_frame: pd.DataFrame) -> None:
+    design = RobustnessDesign.from_mapping(design_mapping())
+    spec = _registry_spec("price", "A0")
+    cohort = build_frozen_split_cohort(fit_frame, spec)
+    contaminated = replace(
+        cohort,
+        train=pd.concat([cohort.train, cohort.holdout.iloc[[0]]]),
+    )
+
+    with pytest.raises(ValueError, match="train rows only"):
+        fit_sensitivity_specification(contaminated, spec, design)
