@@ -9,6 +9,7 @@ import pytest
 from sme_sim.data.calibration_robustness import (
     APPROVED_OUTPUT_COLUMNS,
     AnchorReproductionError,
+    Phase3BAnchorSnapshot,
     RobustnessDesign,
     SensitivitySpecification,
     build_common_horizon_cohorts,
@@ -16,12 +17,16 @@ from sme_sim.data.calibration_robustness import (
     build_horizon_foundation,
     build_native_horizon_cohort,
     build_specification_registry,
+    build_stability_row,
     build_temporal_cutoff_cohort,
+    evaluate_sensitivity_fit,
     fit_sensitivity_specification,
     make_phase3b_adapter,
     validate_one_at_a_time,
+    verify_anchor_reproduction,
     verify_native_180_reproduction,
     verify_t20_reproduction,
+    warning_signature,
 )
 from sme_sim.data.calibration_dataset import CalibrationDesign
 
@@ -518,3 +523,83 @@ def test_fitting_rejects_non_train_rows(fit_frame: pd.DataFrame) -> None:
 
     with pytest.raises(ValueError, match="train rows only"):
         fit_sensitivity_specification(contaminated, spec, design)
+
+
+def test_metrics_keep_ap_and_calibration_quantities_distinct(
+    fit_frame: pd.DataFrame,
+) -> None:
+    design = RobustnessDesign.from_mapping(design_mapping())
+    spec = _registry_spec("price", "A0")
+    cohort = build_frozen_split_cohort(fit_frame, spec)
+    fitted = fit_sensitivity_specification(cohort, spec, design)
+    evaluated = evaluate_sensitivity_fit(fitted, cohort, spec, design)
+
+    assert evaluated.holdout_metrics.metric_labels["average_precision"] == "Average Precision (AP)"
+    assert evaluated.holdout_metrics.clipping_epsilon == 1e-15
+    assert evaluated.calibration_in_the_large.clipping_epsilon == 1e-12
+    assert evaluated.calibration_in_the_large.slope_fixed_at == 1.0
+    assert evaluated.calibration_slope.slope_fixed_at is None
+    assert evaluated.calibration_in_the_large.did_recalibrate_predictions is False
+
+
+def _anchor_snapshot(**changes: object) -> Phase3BAnchorSnapshot:
+    values = {
+        "row_ids": (("u1", 1), ("u2", 1)),
+        "coefficient_terms": ("const", "category_log_relative_price", "signed_delivery_difference_days"),
+        "output_schema": APPROVED_OUTPUT_COLUMNS,
+        "fit_succeeded": True,
+        "converged": True,
+        "warnings": ("A: one", "B: two"),
+        "calibration_in_the_large_succeeded": True,
+        "calibration_slope_succeeded": True,
+        "price_coefficient": 0.1,
+        "delivery_coefficient": -0.02,
+        "roc_auc": 0.51,
+        "average_precision": 0.03,
+        "brier_score": 0.02,
+        "log_loss": 0.1,
+        "calibration_difference": 0.001,
+        "calibration_intercept": -0.2,
+        "calibration_slope": 0.8,
+    }
+    values.update(changes)
+    return Phase3BAnchorSnapshot(**values)
+
+
+def test_anchor_reproduction_uses_fixed_tolerances_and_exact_semantics() -> None:
+    expected = _anchor_snapshot()
+    verify_anchor_reproduction(expected, expected, rtol=1e-9, atol=1e-12)
+    changed = replace(expected, price_coefficient=expected.price_coefficient + 2e-9)
+
+    with pytest.raises(AnchorReproductionError, match="numerical"):
+        verify_anchor_reproduction(changed, expected, rtol=1e-9, atol=1e-12)
+    with pytest.raises(ValueError, match="frozen"):
+        verify_anchor_reproduction(expected, expected, rtol=1e-8, atol=1e-12)
+
+
+def test_anchor_warning_semantics_are_order_independent_but_content_exact() -> None:
+    assert warning_signature(["A: one", "B: two"]) == warning_signature(["B: two", "A: one"])
+    assert warning_signature(["A: changed"]) != warning_signature(["A: one"])
+    verify_anchor_reproduction(
+        _anchor_snapshot(warnings=("B: two", "A: one")),
+        _anchor_snapshot(),
+        rtol=1e-9,
+        atol=1e-12,
+    )
+
+
+def test_stability_row_uses_approved_schema_without_selection_fields(
+    fit_frame: pd.DataFrame,
+) -> None:
+    design = RobustnessDesign.from_mapping(design_mapping())
+    spec = _registry_spec("price", "A0")
+    cohort = build_frozen_split_cohort(fit_frame, spec)
+    evaluated = evaluate_sensitivity_fit(
+        fit_sensitivity_specification(cohort, spec, design), cohort, spec, design
+    )
+    row = build_stability_row(evaluated, cohort, spec)
+
+    assert tuple(row) == APPROVED_OUTPUT_COLUMNS
+    assert row["holdout_average_precision"] == evaluated.holdout_metrics.average_precision
+    assert row["is_anchor"] is True
+    assert not any(name.startswith("selected_") for name in row)

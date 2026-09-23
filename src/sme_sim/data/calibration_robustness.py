@@ -19,12 +19,19 @@ from sme_sim.data.calibration_dataset import (
     validate_temporal_split,
 )
 from sme_sim.data.logistic_calibration import (
+    CalibrationRegressionResult,
     CalibrationModelConfig,
     CoefficientResult,
+    MetricResult,
+    PredictionDiagnostics,
     FittedCalibrationModel,
     ModelDefinition,
     ModelFitError,
+    evaluate_probabilities,
+    fit_calibration_in_the_large,
+    fit_calibration_slope,
     fit_model,
+    predict_probabilities,
 )
 
 
@@ -51,6 +58,46 @@ APPROVED_OUTPUT_COLUMNS = (
     "price_feature",
     "delivery_feature",
     "holdout_fraction",
+    "holdout_start_timestamp",
+    "train_rows",
+    "train_positives",
+    "purged_rows",
+    "purged_positives",
+    "holdout_rows",
+    "holdout_positives",
+    "train_returning_rows",
+    "train_returning_positives",
+    "holdout_returning_rows",
+    "holdout_returning_positives",
+    "price_coefficient",
+    "price_clustered_se",
+    "price_ci_lower",
+    "price_ci_upper",
+    "price_odds_ratio",
+    "delivery_coefficient",
+    "delivery_clustered_se",
+    "delivery_ci_lower",
+    "delivery_ci_upper",
+    "delivery_odds_ratio",
+    "holdout_roc_auc",
+    "holdout_average_precision",
+    "holdout_brier_score",
+    "holdout_log_loss",
+    "holdout_positive_rate",
+    "holdout_mean_predicted_probability",
+    "calibration_difference",
+    "calibration_intercept",
+    "calibration_intercept_succeeded",
+    "calibration_slope",
+    "calibration_slope_succeeded",
+    "fit_succeeded",
+    "converged",
+    "warning_count",
+    "warnings",
+    "same_price_sign_as_anchor",
+    "same_delivery_sign_as_anchor",
+    "price_confidence_interval_includes_zero",
+    "delivery_confidence_interval_includes_zero",
 )
 
 
@@ -100,6 +147,39 @@ class SensitivityFitResult:
     failure_message: str | None
     estimator: str = "ordinary_mle_logit"
     used_fallback_estimator: bool = False
+
+
+@dataclass(frozen=True)
+class EvaluatedSensitivityResult:
+    fit: SensitivityFitResult
+    train_prediction: PredictionDiagnostics | None
+    holdout_prediction: PredictionDiagnostics | None
+    train_metrics: MetricResult | None
+    holdout_metrics: MetricResult | None
+    calibration_in_the_large: CalibrationRegressionResult | None
+    calibration_slope: CalibrationRegressionResult | None
+    warnings: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Phase3BAnchorSnapshot:
+    row_ids: tuple[Any, ...]
+    coefficient_terms: tuple[str, ...]
+    output_schema: tuple[str, ...]
+    fit_succeeded: bool
+    converged: bool | None
+    warnings: tuple[str, ...]
+    calibration_in_the_large_succeeded: bool
+    calibration_slope_succeeded: bool
+    price_coefficient: float
+    delivery_coefficient: float
+    roc_auc: float
+    average_precision: float
+    brier_score: float
+    log_loss: float
+    calibration_difference: float
+    calibration_intercept: float
+    calibration_slope: float
 
 
 @dataclass(frozen=True)
@@ -770,4 +850,269 @@ def fit_sensitivity_specification(
         converged=fitted.converged,
         warnings=tuple(fitted.warnings),
         failure_message=None,
+    )
+
+
+def evaluate_sensitivity_fit(
+    fitted: SensitivityFitResult,
+    cohort: RobustnessCohort,
+    specification: SensitivitySpecification,
+    design: RobustnessDesign,
+) -> EvaluatedSensitivityResult:
+    """Evaluate one successful train-only fit on train and holdout rows."""
+    if not fitted.fit_succeeded:
+        return EvaluatedSensitivityResult(
+            fit=fitted,
+            train_prediction=None,
+            holdout_prediction=None,
+            train_metrics=None,
+            holdout_metrics=None,
+            calibration_in_the_large=None,
+            calibration_slope=None,
+            warnings=fitted.warnings,
+        )
+    if fitted.fitted_model is None:
+        raise ValueError("Successful sensitivity result must retain its fitted model")
+    adapter = make_phase3b_adapter(specification, design)
+    train_prediction = predict_probabilities(
+        fitted.fitted_model, cohort.train, "train", adapter
+    )
+    holdout_prediction = predict_probabilities(
+        fitted.fitted_model, cohort.holdout, "holdout", adapter
+    )
+    train_metrics = evaluate_probabilities(
+        cohort.train[specification.outcome],
+        train_prediction.values,
+        epsilon=design.log_loss_epsilon,
+    )
+    holdout_metrics = evaluate_probabilities(
+        cohort.holdout[specification.outcome],
+        holdout_prediction.values,
+        epsilon=design.log_loss_epsilon,
+    )
+    calibration_in_the_large = fit_calibration_in_the_large(
+        cohort.holdout[specification.outcome],
+        holdout_prediction.values,
+        epsilon=design.calibration_logit_epsilon,
+    )
+    calibration_slope = fit_calibration_slope(
+        cohort.holdout[specification.outcome],
+        holdout_prediction.values,
+        epsilon=design.calibration_logit_epsilon,
+    )
+    warnings = tuple(
+        [
+            *fitted.warnings,
+            *train_prediction.warnings,
+            *holdout_prediction.warnings,
+            *train_metrics.warnings,
+            *holdout_metrics.warnings,
+            *calibration_in_the_large.warnings,
+            *calibration_slope.warnings,
+        ]
+    )
+    return EvaluatedSensitivityResult(
+        fit=fitted,
+        train_prediction=train_prediction,
+        holdout_prediction=holdout_prediction,
+        train_metrics=train_metrics,
+        holdout_metrics=holdout_metrics,
+        calibration_in_the_large=calibration_in_the_large,
+        calibration_slope=calibration_slope,
+        warnings=warnings,
+    )
+
+
+def warning_signature(warnings: list[str] | tuple[str, ...]) -> tuple[str, ...]:
+    """Normalize warning order while retaining exact semantic content."""
+    return tuple(sorted(str(warning).strip() for warning in warnings))
+
+
+def verify_anchor_reproduction(
+    actual: Phase3BAnchorSnapshot,
+    expected: Phase3BAnchorSnapshot,
+    *,
+    rtol: float,
+    atol: float,
+) -> None:
+    """Enforce exact anchor semantics and frozen numerical tolerances."""
+    if rtol != 1e-9 or atol != 1e-12:
+        raise ValueError("Anchor reproduction tolerances are frozen at rtol=1e-9, atol=1e-12")
+    semantic_fields = (
+        "row_ids",
+        "coefficient_terms",
+        "output_schema",
+        "fit_succeeded",
+        "converged",
+        "calibration_in_the_large_succeeded",
+        "calibration_slope_succeeded",
+    )
+    mismatches = [
+        field
+        for field in semantic_fields
+        if getattr(actual, field) != getattr(expected, field)
+    ]
+    if warning_signature(actual.warnings) != warning_signature(expected.warnings):
+        mismatches.append("warnings")
+    if mismatches:
+        raise AnchorReproductionError(
+            "Phase 3B anchor semantic mismatch: " + ", ".join(mismatches)
+        )
+    numeric_fields = (
+        "price_coefficient",
+        "delivery_coefficient",
+        "roc_auc",
+        "average_precision",
+        "brier_score",
+        "log_loss",
+        "calibration_difference",
+        "calibration_intercept",
+        "calibration_slope",
+    )
+    try:
+        np.testing.assert_allclose(
+            [getattr(actual, field) for field in numeric_fields],
+            [getattr(expected, field) for field in numeric_fields],
+            rtol=rtol,
+            atol=atol,
+        )
+    except AssertionError as error:
+        raise AnchorReproductionError(
+            "Phase 3B anchor numerical values differ at frozen tolerances"
+        ) from error
+
+
+def _coefficient_fields(
+    coefficient: CoefficientResult | None,
+) -> tuple[float | None, float | None, float | None, float | None, float | None]:
+    if coefficient is None:
+        return (None, None, None, None, None)
+    return (
+        coefficient.coefficient,
+        coefficient.clustered_se,
+        coefficient.ci_lower,
+        coefficient.ci_upper,
+        coefficient.odds_ratio,
+    )
+
+
+def _returning_support(frame: pd.DataFrame, outcome: str) -> tuple[int, int]:
+    if "history_state_returning" not in frame.columns:
+        return (0, 0)
+    returning = frame.loc[frame["history_state_returning"].eq(1)]
+    return (len(returning), int(returning[outcome].sum()))
+
+
+def build_stability_row(
+    evaluated: EvaluatedSensitivityResult,
+    cohort: RobustnessCohort,
+    specification: SensitivitySpecification,
+    *,
+    anchor_price_sign: float | None = None,
+    anchor_delivery_sign: float | None = None,
+) -> dict[str, Any]:
+    """Build one long-form robustness row without selection metadata."""
+    price = evaluated.fit.coefficients.get(specification.price_feature)
+    delivery = evaluated.fit.coefficients.get(specification.delivery_feature)
+    price_fields = _coefficient_fields(price)
+    delivery_fields = _coefficient_fields(delivery)
+    train_returning = _returning_support(cohort.train, specification.outcome)
+    holdout_returning = _returning_support(cohort.holdout, specification.outcome)
+    metrics = evaluated.holdout_metrics
+    calibration_intercept = evaluated.calibration_in_the_large
+    calibration_slope = evaluated.calibration_slope
+    warning_text = " | ".join(evaluated.warnings)
+    row = {
+        "dimension": specification.dimension,
+        "specification_id": specification.specification_id,
+        "is_anchor": specification.is_anchor,
+        "cohort_type": specification.cohort_type,
+        "outcome": specification.outcome,
+        "outcome_horizon_days": specification.outcome_horizon_days,
+        "price_feature": specification.price_feature,
+        "delivery_feature": specification.delivery_feature,
+        "holdout_fraction": specification.holdout_fraction,
+        "holdout_start_timestamp": cohort.holdout_start_timestamp,
+        "train_rows": len(cohort.train),
+        "train_positives": int(cohort.train[specification.outcome].sum()),
+        "purged_rows": len(cohort.purged),
+        "purged_positives": int(cohort.purged[specification.outcome].sum()),
+        "holdout_rows": len(cohort.holdout),
+        "holdout_positives": int(cohort.holdout[specification.outcome].sum()),
+        "train_returning_rows": train_returning[0],
+        "train_returning_positives": train_returning[1],
+        "holdout_returning_rows": holdout_returning[0],
+        "holdout_returning_positives": holdout_returning[1],
+        "price_coefficient": price_fields[0],
+        "price_clustered_se": price_fields[1],
+        "price_ci_lower": price_fields[2],
+        "price_ci_upper": price_fields[3],
+        "price_odds_ratio": price_fields[4],
+        "delivery_coefficient": delivery_fields[0],
+        "delivery_clustered_se": delivery_fields[1],
+        "delivery_ci_lower": delivery_fields[2],
+        "delivery_ci_upper": delivery_fields[3],
+        "delivery_odds_ratio": delivery_fields[4],
+        "holdout_roc_auc": metrics.roc_auc if metrics else None,
+        "holdout_average_precision": metrics.average_precision if metrics else None,
+        "holdout_brier_score": metrics.brier_score if metrics else None,
+        "holdout_log_loss": metrics.log_loss if metrics else None,
+        "holdout_positive_rate": metrics.positive_rate if metrics else None,
+        "holdout_mean_predicted_probability": (
+            metrics.mean_predicted_probability if metrics else None
+        ),
+        "calibration_difference": metrics.calibration_difference if metrics else None,
+        "calibration_intercept": (
+            calibration_intercept.intercept if calibration_intercept else None
+        ),
+        "calibration_intercept_succeeded": (
+            calibration_intercept.succeeded if calibration_intercept else False
+        ),
+        "calibration_slope": calibration_slope.slope if calibration_slope else None,
+        "calibration_slope_succeeded": (
+            calibration_slope.succeeded if calibration_slope else False
+        ),
+        "fit_succeeded": evaluated.fit.fit_succeeded,
+        "converged": evaluated.fit.converged,
+        "warning_count": len(evaluated.warnings),
+        "warnings": warning_text,
+        "same_price_sign_as_anchor": (
+            None
+            if price is None or anchor_price_sign is None
+            else bool(np.sign(price.coefficient) == np.sign(anchor_price_sign))
+        ),
+        "same_delivery_sign_as_anchor": (
+            None
+            if delivery is None or anchor_delivery_sign is None
+            else bool(np.sign(delivery.coefficient) == np.sign(anchor_delivery_sign))
+        ),
+        "price_confidence_interval_includes_zero": (
+            None
+            if price is None or price.ci_lower is None or price.ci_upper is None
+            else bool(price.ci_lower <= 0 <= price.ci_upper)
+        ),
+        "delivery_confidence_interval_includes_zero": (
+            None
+            if delivery is None or delivery.ci_lower is None or delivery.ci_upper is None
+            else bool(delivery.ci_lower <= 0 <= delivery.ci_upper)
+        ),
+    }
+    if tuple(row) != APPROVED_OUTPUT_COLUMNS:
+        raise AssertionError("Stability row does not match approved output schema")
+    return row
+
+
+def analyze_robustness(
+    jobs: list[tuple[RobustnessCohort, SensitivitySpecification]],
+    design: RobustnessDesign,
+) -> tuple[EvaluatedSensitivityResult, ...]:
+    """Fit and evaluate only the explicitly supplied pre-specified jobs."""
+    return tuple(
+        evaluate_sensitivity_fit(
+            fit_sensitivity_specification(cohort, specification, design),
+            cohort,
+            specification,
+            design,
+        )
+        for cohort, specification in jobs
     )
