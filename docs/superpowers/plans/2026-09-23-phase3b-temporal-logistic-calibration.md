@@ -403,19 +403,43 @@ def test_m2_always_surfaces_sparse_returning_event_support(model_frame):
     assert any("returning positive" in warning.lower() for warning in fitted.warnings)
 
 
-def test_separation_or_nonconvergence_is_surfaced_not_replaced():
+def test_separation_or_nonconvergence_is_surfaced_without_estimator_switch():
     frame = pd.DataFrame({
         "customer_unique_id": [f"s{i}" for i in range(20)],
         "category_log_relative_price": [-2.0] * 10 + [2.0] * 10,
-        "signed_delivery_difference_days": [0.0] * 20,
+        "signed_delivery_difference_days": [float((i % 5) - 2) for i in range(20)],
         "history_state_returning": [0] * 20,
         "repeat_within_180d": [0] * 10 + [1] * 10,
         "temporal_split": ["train"] * 20,
     })
-    fitted = fit_model(frame, "M1", CalibrationModelConfig.from_mapping(valid_model_config()))
-    assert fitted.estimator == "ordinary_mle_logit"
-    assert fitted.warnings
-    assert fitted.used_fallback_estimator is False
+    try:
+        fitted = fit_model(frame, "M1", CalibrationModelConfig.from_mapping(valid_model_config()))
+    except ModelFitError as error:
+        assert error.estimator == "ordinary_mle_logit"
+        assert error.diagnostics
+    else:
+        assert fitted.estimator == "ordinary_mle_logit"
+        assert fitted.warnings
+        assert fitted.used_fallback_estimator is False
+
+
+def test_singular_design_fails_with_model_fit_error_and_diagnostics():
+    frame = pd.DataFrame({
+        "customer_unique_id": [f"g{i}" for i in range(20)],
+        "category_log_relative_price": [float(i - 10) for i in range(20)],
+        "signed_delivery_difference_days": [0.0] * 20,
+        "history_state_returning": [0] * 20,
+        "repeat_within_180d": [i % 2 for i in range(20)],
+        "temporal_split": ["train"] * 20,
+    })
+    with pytest.raises(ModelFitError) as captured:
+        fit_model(frame, "M1", CalibrationModelConfig.from_mapping(valid_model_config()))
+    assert captured.value.estimator == "ordinary_mle_logit"
+    assert captured.value.diagnostics
+    assert any(
+        marker in " ".join(captured.value.diagnostics).lower()
+        for marker in ("singular", "rank", "zero variance", "hessian")
+    )
 ```
 
 - [ ] **Step 3: Run Task 3 tests and verify RED**
