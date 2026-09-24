@@ -9,6 +9,7 @@ from sme_sim.data.behavioural_parameter_policy import (
     ALLOWED_EVIDENCE_STATUSES,
     BehaviouralParameterPolicy,
     EvidenceStatus,
+    find_forbidden_policy_paths,
 )
 
 
@@ -77,6 +78,7 @@ def policy_mapping() -> dict:
                 "plus_5_percent",
                 "plus_10_percent",
             ],
+            "full_data_refit_policy": "prohibited_for_simulator_price_coefficient",
             "evidence_source_refs": [
                 "phase3c_price",
                 "phase3c_temporal",
@@ -207,4 +209,88 @@ def test_policy_rejects_string_where_boolean_is_required() -> None:
     values = policy_mapping()
     values["uncertainty_policy"]["coefficient_sampling_enabled"] = "false"
     with pytest.raises(ConfigError, match="boolean"):
+        BehaviouralParameterPolicy.from_mapping(values)
+
+
+@pytest.mark.parametrize(
+    ("parameter", "field", "invalid"),
+    [
+        ("baseline_propensity", "population_scope", "history_state_specific"),
+        ("baseline_propensity", "simulator_readiness", "READY"),
+        ("baseline_propensity", "history_state_specific_baseline", True),
+        ("baseline_propensity", "time_step_conversion", "weekly_hazard"),
+        ("price_behavioural_effect", "evidence_status", "PROXY_CALIBRATED"),
+        (
+            "price_behavioural_effect",
+            "behavioural_sensitivity_source",
+            "olist_sign_reversal",
+        ),
+        (
+            "delivery_behavioural_effect",
+            "primary_parameterization",
+            "delivery_binary_late",
+        ),
+        ("delivery_behavioural_effect", "uncertainty_must_include_zero", False),
+        (
+            "delivery_behavioural_effect",
+            "positive_values_must_remain_representable",
+            False,
+        ),
+        ("delivery_behavioural_effect", "coefficient_sampling_enabled", True),
+        ("history_state_behavioural_effect", "full_data_refit_eligible", True),
+    ],
+)
+def test_policy_rejects_changed_frozen_decision(
+    parameter: str, field: str, invalid: object
+) -> None:
+    values = policy_mapping()
+    values["parameters"][parameter][field] = invalid
+    with pytest.raises(ConfigError, match=field):
+        BehaviouralParameterPolicy.from_mapping(values)
+
+
+@pytest.mark.parametrize(
+    "forbidden_key",
+    [
+        "coefficient",
+        "beta",
+        "estimate",
+        "fitted_value",
+        "odds_ratio",
+        "lower_bound",
+        "upper_bound",
+        "sample_distribution",
+        "score",
+        "rank",
+        "winner",
+        "selected_model",
+        "selected_parameter",
+        "recommended_model",
+        "automatic_threshold",
+    ],
+)
+def test_forbidden_fields_are_rejected_recursively(forbidden_key: str) -> None:
+    nested = {"outer": [{"inner": {forbidden_key: 0.1}}]}
+    assert find_forbidden_policy_paths(nested) == (
+        f"outer.0.inner.{forbidden_key}",
+    )
+
+
+def test_forbidden_field_is_rejected_before_shape_validation() -> None:
+    values = policy_mapping()
+    values["parameters"]["delivery_behavioural_effect"][
+        "external_directional_scenario"
+    ]["coefficient"] = 0.1
+    with pytest.raises(ConfigError, match="coefficient"):
+        BehaviouralParameterPolicy.from_mapping(values)
+
+
+def test_external_directional_scenario_cannot_rewrite_empirical_interval() -> None:
+    values = policy_mapping()
+    external = values["parameters"]["delivery_behavioural_effect"][
+        "external_directional_scenario"
+    ]
+    external["separate_from_empirical_olist_uncertainty"] = False
+    external["may_modify_empirical_interval"] = True
+    with pytest.raises(ConfigError, match="external_directional_scenario"):
         BehaviouralParameterPolicy.from_mapping(values)

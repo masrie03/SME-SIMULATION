@@ -22,6 +22,26 @@ class EvidenceStatus(str, Enum):
 
 ALLOWED_EVIDENCE_STATUSES = {status.value for status in EvidenceStatus}
 
+FORBIDDEN_POLICY_KEYS = frozenset(
+    {
+        "coefficient",
+        "beta",
+        "estimate",
+        "fitted_value",
+        "odds_ratio",
+        "lower_bound",
+        "upper_bound",
+        "sample_distribution",
+        "score",
+        "rank",
+        "winner",
+        "selected_model",
+        "selected_parameter",
+        "recommended_model",
+        "automatic_threshold",
+    }
+)
+
 PARAMETER_NAMES = (
     "baseline_propensity",
     "price_behavioural_effect",
@@ -208,6 +228,9 @@ class BehaviouralParameterPolicy:
 
     @classmethod
     def from_mapping(cls, raw: Mapping[str, object]) -> "BehaviouralParameterPolicy":
+        forbidden = find_forbidden_policy_paths(raw)
+        if forbidden:
+            raise ConfigError("Forbidden policy fields: " + ", ".join(forbidden))
         policy = _parse_behavioural_parameter_policy(raw)
         validate_policy_semantics(policy)
         return policy
@@ -402,8 +425,164 @@ def _parse_behavioural_parameter_policy(
     )
 
 
+def find_forbidden_policy_paths(
+    raw: object, path: tuple[str, ...] = ()
+) -> tuple[str, ...]:
+    """Return recursively nested policy keys that imply fitted values or selection."""
+
+    found: list[str] = []
+    if isinstance(raw, Mapping):
+        for key, value in raw.items():
+            normalized = str(key).strip().lower().replace("-", "_")
+            next_path = (*path, str(key))
+            if normalized in FORBIDDEN_POLICY_KEYS or normalized.startswith("selected_"):
+                found.append(".".join(next_path))
+            found.extend(find_forbidden_policy_paths(value, next_path))
+    elif isinstance(raw, (list, tuple)):
+        for index, value in enumerate(raw):
+            found.extend(find_forbidden_policy_paths(value, (*path, str(index))))
+    return tuple(found)
+
+
+def _require_metadata(
+    parameter: ParameterPolicy, field: str, expected: object
+) -> None:
+    actual = parameter.metadata.get(field)
+    if actual != expected or type(actual) is not type(expected):
+        raise ConfigError(
+            f"Configuration field 'parameters.{parameter.name}.{field}' "
+            f"must equal {expected!r}."
+        )
+
+
+def _require_status(parameter: ParameterPolicy, expected: EvidenceStatus) -> None:
+    if parameter.evidence_status is not expected:
+        raise ConfigError(
+            f"Configuration field 'parameters.{parameter.name}.evidence_status' "
+            f"must equal {expected.value}."
+        )
+
+
+def _require_refit(
+    parameter: ParameterPolicy, eligible: bool, policy_name: str
+) -> None:
+    if parameter.full_data_refit_eligible is not eligible:
+        raise ConfigError(
+            f"Configuration field 'parameters.{parameter.name}.full_data_refit_eligible' "
+            f"must equal {eligible!r}."
+        )
+    if parameter.full_data_refit_policy != policy_name:
+        raise ConfigError(
+            f"Configuration field 'parameters.{parameter.name}.full_data_refit_policy' "
+            f"must equal {policy_name!r}."
+        )
+
+
 def validate_policy_semantics(policy: BehaviouralParameterPolicy) -> None:
-    """Task 2 adds the frozen Phase 3D semantic assertions."""
+    """Enforce the frozen researcher decisions without inferring any status."""
+
+    expected_boundary = {
+        "empirical_context": "brazilian_olist_proxy",
+        "target_context": "malaysian_ecommerce_sme_exploratory_decision_support",
+        "causal_claims": "prohibited",
+        "malaysian_parameter_claims": "prohibited",
+    }
+    if dict(policy.evidence_boundary) != expected_boundary:
+        raise ConfigError("Configuration field 'evidence_boundary' changed frozen semantics.")
+
+    expected_uncertainty = {
+        "method": "hybrid_researcher_declared_range",
+        "representation": "scenario_sweep_range",
+        "coefficient_sampling_enabled": False,
+        "incompatible_scale_pooling": "prohibited",
+        "extrema_are_probability_distribution": False,
+        "transferability_uncertainty": "narrative_only",
+    }
+    if dict(policy.uncertainty_policy) != expected_uncertainty:
+        changed = next(
+            (
+                field
+                for field, expected in expected_uncertainty.items()
+                if policy.uncertainty_policy.get(field) != expected
+                or type(policy.uncertainty_policy.get(field)) is not type(expected)
+            ),
+            "uncertainty_policy",
+        )
+        raise ConfigError(
+            f"Configuration field 'uncertainty_policy.{changed}' changed frozen semantics."
+        )
+
+    baseline = policy.parameters["baseline_propensity"]
+    price = policy.parameters["price_behavioural_effect"]
+    delivery = policy.parameters["delivery_behavioural_effect"]
+    history = policy.parameters["history_state_behavioural_effect"]
+
+    _require_status(baseline, EvidenceStatus.PROXY_CALIBRATED)
+    _require_metadata(baseline, "population_scope", "population_wide")
+    _require_metadata(baseline, "simulator_readiness", "NOT_YET_SIMULATOR_READY")
+    _require_metadata(baseline, "history_state_specific_baseline", False)
+    _require_metadata(baseline, "time_step_conversion", "prohibited_in_phase3d")
+    _require_refit(
+        baseline, True, "conditional_population_wide_baseline_only"
+    )
+
+    _require_status(price, EvidenceStatus.SCENARIO_CONTROLLED)
+    _require_metadata(
+        price,
+        "behavioural_sensitivity_source",
+        "external_evidence_or_researcher_assumption",
+    )
+    _require_metadata(
+        price,
+        "input_scenario_examples",
+        (
+            "minus_10_percent",
+            "minus_5_percent",
+            "zero_percent",
+            "plus_5_percent",
+            "plus_10_percent",
+        ),
+    )
+    _require_refit(price, False, "prohibited_for_simulator_price_coefficient")
+
+    _require_status(delivery, EvidenceStatus.UNCERTAINTY_BOUNDED_PROXY)
+    _require_metadata(
+        delivery, "primary_parameterization", "signed_delivery_difference_days"
+    )
+    _require_metadata(delivery, "uncertainty_must_include_zero", True)
+    _require_metadata(delivery, "positive_values_must_remain_representable", True)
+    _require_metadata(delivery, "uncertainty_representation", "scenario_sweep_range")
+    _require_metadata(delivery, "coefficient_sampling_enabled", False)
+    _require_metadata(delivery, "incompatible_representation_pooling", "prohibited")
+    external = delivery.metadata["external_directional_scenario"]
+    expected_external = {
+        "permitted_later": True,
+        "evidence_label": "external_assumption",
+        "separate_from_empirical_olist_uncertainty": True,
+        "may_modify_empirical_interval": False,
+    }
+    if not isinstance(external, Mapping) or dict(external) != expected_external:
+        raise ConfigError(
+            "Configuration field 'parameters.delivery_behavioural_effect."
+            "external_directional_scenario' must remain separate from empirical uncertainty."
+        )
+    _require_refit(
+        delivery, True, "eligible_for_central_signed_days_proxy_only"
+    )
+
+    _require_status(history, EvidenceStatus.EXCLUDED_BEHAVIOURAL_EFFECT)
+    _require_refit(history, False, "prohibited_under_current_design")
+
+    structural = policy.structural_states["history_state"]
+    expected_structural = {
+        "enabled": True,
+        "values": ("first_purchase", "returning"),
+        "behavioural_coefficient_enabled": False,
+    }
+    if dict(structural) != expected_structural:
+        raise ConfigError(
+            "Configuration field 'structural_states.history_state' changed frozen semantics."
+        )
 
 
 def load_behavioural_parameter_policy(
