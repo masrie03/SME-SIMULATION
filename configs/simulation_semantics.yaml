@@ -1,0 +1,66 @@
+semantics_version: 1
+
+evidence_boundary:
+  empirical_context: brazilian_olist_proxy
+  target_context: malaysian_ecommerce_sme_exploratory_decision_support
+  causal_claims: prohibited
+  malaysian_parameter_claims: prohibited
+
+clock:
+  event_time_unit: day
+  reporting_interval_days: 7
+  reporting_creates_decision: false
+
+opportunity:
+  classification: SCENARIO_CONTROLLED_EMPIRICALLY_BOUNDED
+  stages: [eligibility, opportunity, conditional_purchase_decision]
+  observed_interpurchase_is_opportunity_wait: false
+  latent_fit_from_transactions_permitted: false
+  replaceable_process: true
+
+baseline:
+  classification: SIMULATION_CALIBRATED_CONDITIONAL_BASELINE
+  population_scope: population_wide
+  calibration_target: repeat_within_180d
+  calibration_horizon_days: 180
+  direct_time_conversion_permitted: false
+  recalibrate_after_material_opportunity_change: true
+  numerical_value_present: false
+
+initialization:
+  persistent_identity: customer_unique_id
+  index_timestamp_field: index_timestamp
+  eligibility_field: primary_index_eligible
+  cutoff_symbol: T0
+  selection_rule: latest_eligible_at_or_before_cutoff
+  one_agent_per_customer: true
+  random_row_selection: false
+  post_cutoff_information_permitted: false
+
+history_state:
+  values: [first_purchase, returning]
+  transition: first_successful_simulated_repeat
+  returning_is_absorbing: true
+  enters_primary_utility: false
+  alters_primary_opportunity_process: false
+
+delivery:
+  estimated_duration_symbol: E
+  signed_deviation_symbol: D
+  actual_duration_symbol: A
+  identity: A=E+D
+  actual_duration_strictly_positive: true
+  independent_incoherent_sampling_permitted: false
+  silent_clamping_permitted: false
+
+decision:
+  opportunity_index_symbol: k
+  reporting_time_symbol: t
+  conditional_on_realised_eligible_opportunity: true
+  predictors: [price_exposure, delivery_state]
+  history_state_predictor: false
+
+event_priorities:
+  delivery_realization: 10
+  purchase_opportunity: 20
+  reporting_boundary: 30
