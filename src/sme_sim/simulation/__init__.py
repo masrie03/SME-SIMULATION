@@ -42,6 +42,13 @@ from sme_sim.simulation.decision import (
     price_exposure_from_adjustment,
     validate_opportunity_for_decision,
 )
+from sme_sim.simulation.verification import (
+    OpportunityTrace,
+    TraceInvariantError,
+    TraceSummary,
+    summarize_trace,
+    validate_opportunity_trace,
+)
 
 __all__ = [
     "BaselinePolicyClass",
@@ -58,9 +65,12 @@ __all__ = [
     "InitializationProvenance",
     "InitializationSnapshot",
     "OpportunityProcessClass",
+    "OpportunityTrace",
     "SimulationSemantics",
     "SimulationEvent",
     "StateTransitionError",
+    "TraceInvariantError",
+    "TraceSummary",
     "advance_opportunity_sequence",
     "build_delivery_plan",
     "evaluate_conditional_decision_probability",
@@ -71,9 +81,11 @@ __all__ = [
     "record_successful_repeat",
     "select_initialization_snapshot",
     "state_from_initialization_row",
+    "summarize_trace",
     "transition_history_state",
     "validate_event_order",
     "validate_new_event_after_trigger",
     "validate_opportunity_for_decision",
+    "validate_opportunity_trace",
     "validate_semantics_with_experiment",
 ]
