@@ -1,7 +1,9 @@
 """Deterministic tests for the Phase 3D behavioural-parameter policy."""
 
 from copy import deepcopy
+from pathlib import Path
 
+import pandas as pd
 import pytest
 
 from sme_sim.config import ConfigError
@@ -10,6 +12,7 @@ from sme_sim.data.behavioural_parameter_policy import (
     BehaviouralParameterPolicy,
     EvidenceStatus,
     find_forbidden_policy_paths,
+    load_phase3d_evidence,
 )
 
 
@@ -294,3 +297,146 @@ def test_external_directional_scenario_cannot_rewrite_empirical_interval() -> No
     external["may_modify_empirical_interval"] = True
     with pytest.raises(ConfigError, match="external_directional_scenario"):
         BehaviouralParameterPolicy.from_mapping(values)
+
+
+def _robustness_frame(
+    dimension: str, identities: list[tuple[str, str, bool]]
+) -> pd.DataFrame:
+    rows = []
+    for index, (specification_id, cohort_type, is_anchor) in enumerate(identities):
+        rows.append(
+            {
+                "dimension": dimension,
+                "specification_id": specification_id,
+                "cohort_type": cohort_type,
+                "is_anchor": is_anchor,
+                "train_rows": 100 + index,
+                "train_positives": 10 + index,
+                "holdout_rows": 40 + index,
+                "holdout_positives": 4 + index,
+                "price_coefficient": 0.01 + index / 100,
+                "price_clustered_se": 0.02,
+                "price_ci_lower": -0.03,
+                "price_ci_upper": 0.05,
+                "delivery_coefficient": -0.01 - index / 100,
+                "delivery_clustered_se": 0.02,
+                "delivery_ci_lower": -0.05,
+                "delivery_ci_upper": 0.03,
+                "holdout_roc_auc": 0.5,
+                "holdout_average_precision": 0.05,
+                "fit_succeeded": True,
+                "converged": True,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def write_synthetic_policy_and_evidence(
+    root: Path,
+) -> tuple[BehaviouralParameterPolicy, dict[str, Path]]:
+    values = policy_mapping()
+    relative_paths = {
+        "phase3b_coefficients": "evidence/phase3b_coefficients.csv",
+        "phase3b_metrics": "evidence/phase3b_metrics.csv",
+        "phase3b_report": "evidence/phase3b_report.md",
+        "phase3c_price": "evidence/phase3c_price.csv",
+        "phase3c_delivery": "evidence/phase3c_delivery.csv",
+        "phase3c_horizon": "evidence/phase3c_horizon.csv",
+        "phase3c_temporal": "evidence/phase3c_temporal.csv",
+        "phase3c_report": "evidence/phase3c_report.md",
+        "phase3c_design": "evidence/phase3c_design.md",
+        "proposal": "evidence/proposal.docx",
+    }
+    values["evidence_sources"] = relative_paths
+    policy = BehaviouralParameterPolicy.from_mapping(values)
+    paths = {name: root / path for name, path in relative_paths.items()}
+    for path in paths.values():
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+    pd.DataFrame(
+        [
+            ("M0", "const"),
+            ("M1", "const"),
+            ("M1", "category_log_relative_price"),
+            ("M1", "signed_delivery_difference_days"),
+            ("M2", "const"),
+            ("M2", "category_log_relative_price"),
+            ("M2", "signed_delivery_difference_days"),
+            ("M2", "history_state_returning"),
+        ],
+        columns=["model", "term"],
+    ).assign(
+        coefficient=0.1,
+        clustered_se=0.2,
+        ci_lower=-0.3,
+        ci_upper=0.5,
+    ).to_csv(paths["phase3b_coefficients"], index=False)
+    pd.DataFrame(
+        [
+            ("M0", "train"),
+            ("M0", "holdout"),
+            ("M1", "train"),
+            ("M1", "holdout"),
+        ],
+        columns=["model", "split"],
+    ).assign(
+        n=100,
+        positives=5,
+        positive_rate=0.05,
+        roc_auc=0.5,
+        average_precision=0.05,
+    ).to_csv(paths["phase3b_metrics"], index=False)
+    _robustness_frame(
+        "price",
+        [("A0", "frozen_phase3b", True), ("A1", "frozen_phase3b", False), ("A2", "frozen_phase3b", False)],
+    ).to_csv(paths["phase3c_price"], index=False)
+    _robustness_frame(
+        "delivery",
+        [("B0", "frozen_phase3b", True), ("B1", "frozen_phase3b", False), ("B2", "frozen_phase3b", False)],
+    ).to_csv(paths["phase3c_delivery"], index=False)
+    _robustness_frame(
+        "horizon",
+        [
+            ("C90", "native", False),
+            ("C180", "native", True),
+            ("C270", "native", False),
+            ("C90", "common_270_observable", False),
+            ("C180", "common_270_observable", False),
+            ("C270", "common_270_observable", False),
+        ],
+    ).to_csv(paths["phase3c_horizon"], index=False)
+    _robustness_frame(
+        "temporal",
+        [("T10", "frozen_phase3b", False), ("T15", "frozen_phase3b", False), ("T20", "frozen_phase3b", True), ("T25", "frozen_phase3b", False)],
+    ).to_csv(paths["phase3c_temporal"], index=False)
+    for name in ("phase3b_report", "phase3c_report", "phase3c_design"):
+        paths[name].write_text(f"# Synthetic {name}\n", encoding="utf-8")
+    paths["proposal"].write_bytes(b"synthetic proposal provenance")
+    return policy, paths
+
+
+def test_load_evidence_requires_exact_phase3c_identities(tmp_path: Path) -> None:
+    policy, paths = write_synthetic_policy_and_evidence(tmp_path)
+    temporal = pd.read_csv(paths["phase3c_temporal"])
+    temporal = temporal.loc[temporal["specification_id"] != "T25"]
+    temporal.to_csv(paths["phase3c_temporal"], index=False)
+    with pytest.raises(ValueError, match="T10.*T15.*T20.*T25"):
+        load_phase3d_evidence(policy, tmp_path)
+
+
+def test_load_evidence_rejects_duplicate_specification_rows(tmp_path: Path) -> None:
+    policy, paths = write_synthetic_policy_and_evidence(tmp_path)
+    price = pd.read_csv(paths["phase3c_price"])
+    pd.concat([price, price.iloc[[0]]], ignore_index=True).to_csv(
+        paths["phase3c_price"], index=False
+    )
+    with pytest.raises(ValueError, match="duplicate"):
+        load_phase3d_evidence(policy, tmp_path)
+
+
+def test_evidence_bundle_preserves_source_provenance(tmp_path: Path) -> None:
+    policy, paths = write_synthetic_policy_and_evidence(tmp_path)
+    bundle = load_phase3d_evidence(policy, tmp_path)
+    assert bundle.source_paths["phase3c_price"] == paths["phase3c_price"].resolve()
+    assert bundle.phase3c_price["specification_id"].tolist() == ["A0", "A1", "A2"]
+    assert bundle.phase3c_delivery["specification_id"].tolist() == ["B0", "B1", "B2"]

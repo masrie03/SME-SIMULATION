@@ -8,6 +8,8 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Mapping
 
+import pandas as pd
+
 from sme_sim.config import ConfigError, load_yaml_config
 
 
@@ -238,6 +240,20 @@ class BehaviouralParameterPolicy:
     @classmethod
     def from_yaml(cls, path: str | Path) -> "BehaviouralParameterPolicy":
         return cls.from_mapping(load_yaml_config(path))
+
+
+@dataclass(frozen=True)
+class Phase3DEvidenceBundle:
+    """Read-only in-memory views of frozen Phase 3B/3C evidence."""
+
+    phase3b_coefficients: pd.DataFrame
+    phase3b_metrics: pd.DataFrame
+    phase3c_price: pd.DataFrame
+    phase3c_delivery: pd.DataFrame
+    phase3c_horizon: pd.DataFrame
+    phase3c_temporal: pd.DataFrame
+    reports: Mapping[str, str]
+    source_paths: Mapping[str, Path]
 
 
 def _parse_parameter(name: str, raw: object) -> ParameterPolicy:
@@ -591,3 +607,202 @@ def load_behavioural_parameter_policy(
     """Load and validate the researcher-authored Phase 3D policy."""
 
     return BehaviouralParameterPolicy.from_yaml(path)
+
+
+ROBUSTNESS_REQUIRED_COLUMNS = {
+    "dimension",
+    "specification_id",
+    "cohort_type",
+    "is_anchor",
+    "train_rows",
+    "train_positives",
+    "holdout_rows",
+    "holdout_positives",
+    "price_coefficient",
+    "price_clustered_se",
+    "price_ci_lower",
+    "price_ci_upper",
+    "delivery_coefficient",
+    "delivery_clustered_se",
+    "delivery_ci_lower",
+    "delivery_ci_upper",
+    "holdout_roc_auc",
+    "holdout_average_precision",
+    "fit_succeeded",
+    "converged",
+}
+
+
+def _require_columns(frame: pd.DataFrame, required: set[str], context: str) -> None:
+    missing = required - set(frame.columns)
+    if missing:
+        raise ValueError(
+            f"{context} is missing required columns: {', '.join(sorted(missing))}"
+        )
+
+
+def _validate_robustness_table(
+    frame: pd.DataFrame,
+    *,
+    dimension: str,
+    expected_identities: tuple[tuple[str, str], ...],
+    anchor_identity: tuple[str, str],
+) -> None:
+    _require_columns(frame, ROBUSTNESS_REQUIRED_COLUMNS, f"Phase 3C {dimension}")
+    if not frame["dimension"].eq(dimension).all():
+        raise ValueError(f"Phase 3C {dimension} table contains another dimension")
+    identities = list(
+        frame.loc[:, ["specification_id", "cohort_type"]].itertuples(
+            index=False, name=None
+        )
+    )
+    if len(identities) != len(set(identities)):
+        raise ValueError(f"Phase 3C {dimension} table contains duplicate identities")
+    if tuple(identities) != expected_identities:
+        expected = ", ".join(
+            specification for specification, _ in expected_identities
+        )
+        raise ValueError(
+            f"Phase 3C {dimension} identities must be exactly {expected}"
+        )
+    anchor_rows = frame.loc[frame["is_anchor"].eq(True)]
+    anchor_identities = list(
+        anchor_rows.loc[:, ["specification_id", "cohort_type"]].itertuples(
+            index=False, name=None
+        )
+    )
+    if anchor_identities != [anchor_identity]:
+        raise ValueError(
+            f"Phase 3C {dimension} anchor must be exactly {anchor_identity}"
+        )
+
+
+def validate_evidence_bundle(bundle: Phase3DEvidenceBundle) -> None:
+    """Validate frozen evidence identities and schemas without classifying it."""
+
+    _require_columns(
+        bundle.phase3b_coefficients,
+        {"model", "term", "coefficient", "clustered_se", "ci_lower", "ci_upper"},
+        "Phase 3B coefficients",
+    )
+    coefficient_ids = list(
+        bundle.phase3b_coefficients.loc[:, ["model", "term"]].itertuples(
+            index=False, name=None
+        )
+    )
+    expected_coefficients = [
+        ("M0", "const"),
+        ("M1", "const"),
+        ("M1", "category_log_relative_price"),
+        ("M1", "signed_delivery_difference_days"),
+        ("M2", "const"),
+        ("M2", "category_log_relative_price"),
+        ("M2", "signed_delivery_difference_days"),
+        ("M2", "history_state_returning"),
+    ]
+    if coefficient_ids != expected_coefficients:
+        raise ValueError("Phase 3B coefficient term identities do not match M0/M1/M2")
+
+    _require_columns(
+        bundle.phase3b_metrics,
+        {
+            "model",
+            "split",
+            "n",
+            "positives",
+            "positive_rate",
+            "roc_auc",
+            "average_precision",
+        },
+        "Phase 3B metrics",
+    )
+    metric_ids = list(
+        bundle.phase3b_metrics.loc[:, ["model", "split"]].itertuples(
+            index=False, name=None
+        )
+    )
+    if len(metric_ids) != len(set(metric_ids)):
+        raise ValueError("Phase 3B metrics contain duplicate model/split identities")
+    required_metrics = {
+        ("M0", "train"),
+        ("M0", "holdout"),
+        ("M1", "train"),
+        ("M1", "holdout"),
+    }
+    if not required_metrics.issubset(set(metric_ids)):
+        raise ValueError("Phase 3B metrics must contain M0/M1 train and holdout rows")
+
+    _validate_robustness_table(
+        bundle.phase3c_price,
+        dimension="price",
+        expected_identities=(
+            ("A0", "frozen_phase3b"),
+            ("A1", "frozen_phase3b"),
+            ("A2", "frozen_phase3b"),
+        ),
+        anchor_identity=("A0", "frozen_phase3b"),
+    )
+    _validate_robustness_table(
+        bundle.phase3c_delivery,
+        dimension="delivery",
+        expected_identities=(
+            ("B0", "frozen_phase3b"),
+            ("B1", "frozen_phase3b"),
+            ("B2", "frozen_phase3b"),
+        ),
+        anchor_identity=("B0", "frozen_phase3b"),
+    )
+    _validate_robustness_table(
+        bundle.phase3c_horizon,
+        dimension="horizon",
+        expected_identities=(
+            ("C90", "native"),
+            ("C180", "native"),
+            ("C270", "native"),
+            ("C90", "common_270_observable"),
+            ("C180", "common_270_observable"),
+            ("C270", "common_270_observable"),
+        ),
+        anchor_identity=("C180", "native"),
+    )
+    _validate_robustness_table(
+        bundle.phase3c_temporal,
+        dimension="temporal",
+        expected_identities=(
+            ("T10", "frozen_phase3b"),
+            ("T15", "frozen_phase3b"),
+            ("T20", "frozen_phase3b"),
+            ("T25", "frozen_phase3b"),
+        ),
+        anchor_identity=("T20", "frozen_phase3b"),
+    )
+
+
+def load_phase3d_evidence(
+    policy: BehaviouralParameterPolicy,
+    root: str | Path,
+) -> Phase3DEvidenceBundle:
+    """Load frozen Phase 3B/3C evidence without modifying source artifacts."""
+
+    root_path = Path(root).resolve()
+    paths = {
+        name: (root_path / value).resolve()
+        for name, value in policy.evidence_sources.items()
+    }
+    bundle = Phase3DEvidenceBundle(
+        phase3b_coefficients=pd.read_csv(paths["phase3b_coefficients"]),
+        phase3b_metrics=pd.read_csv(paths["phase3b_metrics"]),
+        phase3c_price=pd.read_csv(paths["phase3c_price"]),
+        phase3c_delivery=pd.read_csv(paths["phase3c_delivery"]),
+        phase3c_horizon=pd.read_csv(paths["phase3c_horizon"]),
+        phase3c_temporal=pd.read_csv(paths["phase3c_temporal"]),
+        reports=MappingProxyType(
+            {
+                name: paths[name].read_text(encoding="utf-8")
+                for name in ("phase3b_report", "phase3c_report", "phase3c_design")
+            }
+        ),
+        source_paths=MappingProxyType(paths),
+    )
+    validate_evidence_bundle(bundle)
+    return bundle
