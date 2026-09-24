@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import argparse
+from dataclasses import dataclass, replace
+from hashlib import sha256
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 import numpy as np
 import pandas as pd
@@ -18,6 +20,7 @@ from sme_sim.data.calibration_dataset import (
     derive_holdout_start,
     validate_temporal_split,
 )
+from sme_sim.data.behavioural_feature_design import build_real_category_item_frame
 from sme_sim.data.logistic_calibration import (
     CalibrationRegressionResult,
     CalibrationModelConfig,
@@ -25,13 +28,16 @@ from sme_sim.data.logistic_calibration import (
     MetricResult,
     PredictionDiagnostics,
     FittedCalibrationModel,
+    LogisticCalibrationResult,
     ModelDefinition,
     ModelFitError,
+    analyze_logistic_calibration,
     evaluate_probabilities,
     fit_calibration_in_the_large,
     fit_calibration_slope,
     fit_model,
     predict_probabilities,
+    load_calibration_model_config,
 )
 
 
@@ -180,6 +186,20 @@ class Phase3BAnchorSnapshot:
     calibration_difference: float
     calibration_intercept: float
     calibration_slope: float
+
+
+@dataclass(frozen=True)
+class Phase3CRobustnessResult:
+    tables: dict[str, pd.DataFrame]
+    input_integrity: dict[str, bool]
+    protected_hashes_before: dict[str, str]
+    protected_hashes_after: dict[str, str]
+    anchor_reproduced: bool
+    native_c180_reproduced: bool
+    t20_reproduced: bool
+    log_loss_epsilon: float
+    calibration_logit_epsilon: float
+    warnings: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -1116,3 +1136,512 @@ def analyze_robustness(
         )
         for cohort, specification in jobs
     )
+
+
+PHASE3C_FILENAMES = {
+    "price": "phase3c_price_robustness.csv",
+    "delivery": "phase3c_delivery_robustness.csv",
+    "horizon": "phase3c_horizon_robustness.csv",
+    "temporal": "phase3c_temporal_robustness.csv",
+}
+
+
+def hash_protected_paths(paths: Mapping[str, str | Path]) -> dict[str, str]:
+    """Return SHA-256 digests for every protected Phase 3A/3B input."""
+    output: dict[str, str] = {}
+    for name, raw_path in paths.items():
+        path = Path(raw_path)
+        if not path.is_file():
+            raise FileNotFoundError(f"Protected input not found: {path}")
+        digest = sha256()
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        output[name] = digest.hexdigest()
+    return output
+
+
+def validate_output_paths(
+    output_dir: str | Path,
+    report_path: str | Path,
+    protected_paths: Mapping[str, str | Path],
+) -> None:
+    protected = {Path(path).resolve() for path in protected_paths.values()}
+    outputs = {
+        Path(output_dir).resolve() / filename
+        for filename in PHASE3C_FILENAMES.values()
+    }
+    outputs.add(Path(report_path).resolve())
+    aliases = outputs & protected
+    if aliases:
+        raise ValueError(
+            "Phase 3C output aliases protected input: "
+            + ", ".join(str(path) for path in sorted(aliases))
+        )
+
+
+def _markdown_table(frame: pd.DataFrame, columns: list[str]) -> list[str]:
+    if frame.empty:
+        return ["No pre-specified rows were available."]
+    selected = frame.loc[:, [column for column in columns if column in frame.columns]]
+    headers = list(selected.columns)
+    lines = [
+        "| " + " | ".join(headers) + " |",
+        "| " + " | ".join("---" for _ in headers) + " |",
+    ]
+    for row in selected.itertuples(index=False, name=None):
+        values = []
+        for value in row:
+            if pd.isna(value):
+                values.append("NA")
+            elif isinstance(value, float):
+                values.append(f"{value:.6g}")
+            else:
+                values.append(str(value).replace("|", ";"))
+        lines.append("| " + " | ".join(values) + " |")
+    return lines
+
+
+def render_phase3c_report(result: Phase3CRobustnessResult) -> str:
+    """Render the bounded Phase 3C robustness evidence without selection."""
+    summary_columns = [
+        "specification_id",
+        "cohort_type",
+        "is_anchor",
+        "train_rows",
+        "train_positives",
+        "holdout_rows",
+        "holdout_positives",
+        "price_coefficient",
+        "price_ci_lower",
+        "price_ci_upper",
+        "delivery_coefficient",
+        "delivery_ci_lower",
+        "delivery_ci_upper",
+        "holdout_roc_auc",
+        "holdout_average_precision",
+        "calibration_intercept",
+        "calibration_slope",
+        "fit_succeeded",
+    ]
+    lines = [
+        "# Olist Phase 3C robustness and coefficient-stability analysis",
+        "",
+        "## 1. Purpose and evidence boundary",
+        "",
+        "M1 remains the frozen Phase 3B anchor; no alternative is ranked or selected.",
+        "The Brazilian Olist dataset does not establish Malaysian behavioural coefficients.",
+        "",
+        "## 2. Frozen anchor and one-at-a-time design",
+        "",
+        f"Anchor reproduced: {result.anchor_reproduced}. Sensitivities change exactly one approved dimension.",
+        "",
+        "## 3. Protected evidence and integrity",
+        "",
+        f"Native C180 reproduced: {result.native_c180_reproduced}; T20 reproduced: {result.t20_reproduced}; protected inputs unchanged: {all(result.input_integrity.values()) if result.input_integrity else 'pending runner verification'}.",
+        "",
+        "## 4. Price-representation robustness",
+        "",
+        *_markdown_table(result.tables.get("price", pd.DataFrame()), summary_columns),
+        "",
+        "## 5. Delivery-representation robustness",
+        "",
+        *_markdown_table(result.tables.get("delivery", pd.DataFrame()), summary_columns),
+        "",
+        "## 6. Native horizon robustness",
+        "",
+        "Native horizon cohorts use their own correct 90/180/270-day observability populations.",
+        *_markdown_table(
+            result.tables.get("horizon", pd.DataFrame()).loc[
+                lambda frame: frame.get("cohort_type", pd.Series(dtype=str)).eq("native")
+            ] if not result.tables.get("horizon", pd.DataFrame()).empty else pd.DataFrame(),
+            summary_columns,
+        ),
+        "",
+        "## 7. Common 270-day-observable horizon robustness",
+        "",
+        "The common 270-day-observable cohort reuses identical rows and a conservative 270-day purge for all outcomes.",
+        *_markdown_table(
+            result.tables.get("horizon", pd.DataFrame()).loc[
+                lambda frame: frame.get("cohort_type", pd.Series(dtype=str)).eq("common_270_observable")
+            ] if not result.tables.get("horizon", pd.DataFrame()).empty else pd.DataFrame(),
+            summary_columns,
+        ),
+        "",
+        "## 8. Temporal-cutoff robustness",
+        "",
+        *_markdown_table(result.tables.get("temporal", pd.DataFrame()), summary_columns),
+        "",
+        "## 9. Event support and history state",
+        "",
+        "Returning-state row and positive-event counts are retained in every table. M2 remains limited context because its frozen training population contains only nine returning positives.",
+        "",
+        "## 10. Coefficient sign, magnitude, and uncertainty",
+        "",
+        "Signs, confidence intervals, and natural feature units are reported directly; incompatible coefficient units are not averaged.",
+        "",
+        "## 11. Temporal holdout discrimination",
+        "",
+        "ROC-AUC and Average Precision (AP) are descriptive temporal-holdout ranking diagnostics. Average Precision (AP) is reported from sklearn.metrics.average_precision_score and is not literal trapezoidal PR-AUC.",
+        "",
+        "## 12. Calibration diagnostics",
+        "",
+        "Calibration difference is mean prediction minus observed prevalence. Calibration-in-the-large fixes the prediction-logit slope at 1; calibration slope comes from the joint intercept+slope diagnostic regression. Calibration diagnostics do not alter or recalibrate predictions.",
+        "",
+        "## 13. Numerical and estimation warnings",
+        "",
+        *(list(result.warnings) if result.warnings else ["No surfaced numerical warnings."]),
+        "",
+        "## 14. Numerical constants and sign conventions",
+        "",
+        f"Log-loss clipping epsilon: `{result.log_loss_epsilon:.0e}`. Calibration-logit clipping epsilon: `{result.calibration_logit_epsilon:.0e}`. Negative signed delivery difference means early; positive means late. Positive calibration difference means mean prediction exceeds prevalence. Anchor tolerance is rtol=1e-9 and atol=1e-12.",
+        "",
+        "## 15. Methodological limitations",
+        "",
+        "The analysis uses ordinary unpenalized MLE, customer-clustered inference, natural units, no class balancing, no estimator fallback, and no specification search. Conflicting or weak evidence is preserved.",
+        "",
+        "## 16. Decisions deliberately deferred",
+        "",
+        "No final full-data refit or simulator coefficient selection is performed in Phase 3C. No alternative is ranked or selected. The later researcher review may consider empirical proxy, uncertainty-bounded, scenario-controlled, or excluded effects.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def write_phase3c_artifacts(
+    result: Phase3CRobustnessResult,
+    output_dir: str | Path,
+    report_path: str | Path,
+) -> dict[str, Path]:
+    directory = Path(output_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    written: dict[str, Path] = {}
+    for dimension, filename in PHASE3C_FILENAMES.items():
+        table = result.tables.get(dimension)
+        if table is None:
+            raise ValueError(f"Missing Phase 3C {dimension} table")
+        if tuple(table.columns) != APPROVED_OUTPUT_COLUMNS:
+            raise ValueError(f"Phase 3C {dimension} table has an unapproved schema")
+        path = directory / filename
+        table.to_csv(path, index=False)
+        written[dimension] = path
+    report = Path(report_path)
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text(render_phase3c_report(result), encoding="utf-8")
+    written["report"] = report
+    return written
+
+
+def run_phase3c_robustness(
+    *,
+    design: RobustnessDesign,
+    output_dir: str | Path,
+    report_path: str | Path,
+    analysis_factory: Callable[[], Phase3CRobustnessResult] | None = None,
+) -> Phase3CRobustnessResult:
+    """Hash-protect inputs, execute the analysis, and write approved outputs."""
+    validate_output_paths(output_dir, report_path, design.protected_inputs)
+    before = hash_protected_paths(design.protected_inputs)
+    result: Phase3CRobustnessResult | None = None
+    caught: BaseException | None = None
+    try:
+        if analysis_factory is None:
+            result = execute_phase3c_analysis(design)
+        else:
+            result = analysis_factory()
+        write_phase3c_artifacts(result, output_dir, report_path)
+    except BaseException as error:
+        caught = error
+    finally:
+        after = hash_protected_paths(design.protected_inputs)
+    changed = [name for name in before if before[name] != after[name]]
+    if changed:
+        raise RuntimeError(
+            "Protected input changed during Phase 3C: " + ", ".join(changed)
+        ) from caught
+    if caught is not None:
+        raise caught
+    if result is None:
+        raise AssertionError("Phase 3C analysis did not return a result")
+    integrity = {name: before[name] == after[name] for name in before}
+    final = replace(
+        result,
+        input_integrity=integrity,
+        protected_hashes_before=before,
+        protected_hashes_after=after,
+    )
+    # Rewrite the report with the verified integrity state; CSV evidence is unchanged.
+    Path(report_path).write_text(render_phase3c_report(final), encoding="utf-8")
+    return final
+
+
+def _row_identity(frame: pd.DataFrame) -> tuple[tuple[Any, ...], ...]:
+    keys = ["customer_unique_id", "episode_index", "index_timestamp"]
+    identity = frame[keys].copy()
+    identity["index_timestamp"] = pd.to_datetime(
+        identity["index_timestamp"], errors="raise", format="mixed"
+    )
+    identity = identity.sort_values(keys, kind="mergesort")
+    return tuple(identity.itertuples(index=False, name=None))
+
+
+def _snapshot_from_evaluated(
+    evaluated: EvaluatedSensitivityResult,
+    cohort: RobustnessCohort,
+    specification: SensitivitySpecification,
+) -> Phase3BAnchorSnapshot:
+    if not evaluated.fit.fit_succeeded or evaluated.fit.fitted_model is None:
+        raise AnchorReproductionError("Phase 3C anchor fit did not succeed")
+    metrics = evaluated.holdout_metrics
+    calibration_intercept = evaluated.calibration_in_the_large
+    calibration_slope = evaluated.calibration_slope
+    if metrics is None or calibration_intercept is None or calibration_slope is None:
+        raise AnchorReproductionError("Phase 3C anchor evaluation is incomplete")
+    price = evaluated.fit.coefficients[specification.price_feature]
+    delivery = evaluated.fit.coefficients[specification.delivery_feature]
+    numeric = (
+        metrics.roc_auc,
+        metrics.average_precision,
+        calibration_intercept.intercept,
+        calibration_slope.slope,
+    )
+    if any(value is None for value in numeric):
+        raise AnchorReproductionError("Phase 3C anchor diagnostics are undefined")
+    return Phase3BAnchorSnapshot(
+        row_ids=_row_identity(cohort.train),
+        coefficient_terms=tuple(evaluated.fit.coefficients),
+        output_schema=APPROVED_OUTPUT_COLUMNS,
+        fit_succeeded=True,
+        converged=evaluated.fit.converged,
+        warnings=evaluated.warnings,
+        calibration_in_the_large_succeeded=calibration_intercept.succeeded,
+        calibration_slope_succeeded=calibration_slope.succeeded,
+        price_coefficient=price.coefficient,
+        delivery_coefficient=delivery.coefficient,
+        roc_auc=float(metrics.roc_auc),
+        average_precision=float(metrics.average_precision),
+        brier_score=metrics.brier_score,
+        log_loss=metrics.log_loss,
+        calibration_difference=metrics.calibration_difference,
+        calibration_intercept=float(calibration_intercept.intercept),
+        calibration_slope=float(calibration_slope.slope),
+    )
+
+
+def _snapshot_from_phase3b(
+    result: LogisticCalibrationResult,
+    calibration_frame: pd.DataFrame,
+) -> Phase3BAnchorSnapshot:
+    model = result.models["M1"]
+    metrics = result.metrics[("M1", "holdout")]
+    calibration_intercept = result.calibration_regressions["M1"][
+        "calibration_in_the_large"
+    ]
+    calibration_slope = result.calibration_regressions["M1"]["calibration_slope"]
+    warnings = tuple(
+        [
+            *model.warnings,
+            *result.predictions[("M1", "train")].warnings,
+            *result.predictions[("M1", "holdout")].warnings,
+            *result.metrics[("M1", "train")].warnings,
+            *metrics.warnings,
+            *calibration_intercept.warnings,
+            *calibration_slope.warnings,
+        ]
+    )
+    if (
+        metrics.roc_auc is None
+        or metrics.average_precision is None
+        or calibration_intercept.intercept is None
+        or calibration_slope.slope is None
+    ):
+        raise AnchorReproductionError("Frozen Phase 3B anchor diagnostics are undefined")
+    train = calibration_frame.loc[calibration_frame["temporal_split"].eq("train")]
+    return Phase3BAnchorSnapshot(
+        row_ids=_row_identity(train),
+        coefficient_terms=tuple(model.coefficients),
+        output_schema=APPROVED_OUTPUT_COLUMNS,
+        fit_succeeded=True,
+        converged=model.converged,
+        warnings=warnings,
+        calibration_in_the_large_succeeded=calibration_intercept.succeeded,
+        calibration_slope_succeeded=calibration_slope.succeeded,
+        price_coefficient=model.coefficients["category_log_relative_price"].coefficient,
+        delivery_coefficient=model.coefficients[
+            "signed_delivery_difference_days"
+        ].coefficient,
+        roc_auc=metrics.roc_auc,
+        average_precision=metrics.average_precision,
+        brier_score=metrics.brier_score,
+        log_loss=metrics.log_loss,
+        calibration_difference=metrics.calibration_difference,
+        calibration_intercept=calibration_intercept.intercept,
+        calibration_slope=calibration_slope.slope,
+    )
+
+
+def _evaluate_table(
+    jobs: list[tuple[RobustnessCohort, SensitivitySpecification]],
+    design: RobustnessDesign,
+    *,
+    anchor_price: float,
+    anchor_delivery: float,
+) -> tuple[pd.DataFrame, tuple[str, ...]]:
+    rows: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    for cohort, specification in jobs:
+        evaluated = evaluate_sensitivity_fit(
+            fit_sensitivity_specification(cohort, specification, design),
+            cohort,
+            specification,
+            design,
+        )
+        rows.append(
+            build_stability_row(
+                evaluated,
+                cohort,
+                specification,
+                anchor_price_sign=anchor_price,
+                anchor_delivery_sign=anchor_delivery,
+            )
+        )
+        warnings.extend(
+            f"{specification.specification_id}/{specification.cohort_type}: {warning}"
+            for warning in evaluated.warnings
+        )
+    return pd.DataFrame(rows, columns=APPROVED_OUTPUT_COLUMNS), tuple(warnings)
+
+
+def execute_phase3c_analysis(design: RobustnessDesign) -> Phase3CRobustnessResult:
+    """Execute the exact approved one-at-a-time Phase 3C registry."""
+    paths = {name: Path(path) for name, path in design.protected_inputs.items()}
+    calibration = pd.read_csv(paths["calibration_dataset"], low_memory=False)
+    historical = pd.read_csv(paths["historical_feature_foundation"], low_memory=False)
+    temporal = pd.read_csv(paths["temporal_index"], low_memory=False)
+    order_items = pd.read_csv(paths["order_items"], low_memory=False)
+    products = pd.read_csv(paths["products"], low_memory=False)
+    category_items = build_real_category_item_frame(temporal, order_items, products)
+    calibration_design = CalibrationDesign.from_yaml(paths["calibration_design"])
+    foundation = build_horizon_foundation(
+        historical, category_items, calibration_design
+    )
+    native = {
+        horizon: build_native_horizon_cohort(foundation, horizon)
+        for horizon in (90, 180, 270)
+    }
+    verify_native_180_reproduction(native[180], calibration)
+    common = build_common_horizon_cohorts(foundation)
+    registry = build_specification_registry(design)
+
+    price_jobs = [
+        (build_frozen_split_cohort(calibration, specification), specification)
+        for specification in registry["price"]
+    ]
+    delivery_jobs = [
+        (build_frozen_split_cohort(calibration, specification), specification)
+        for specification in registry["delivery"]
+    ]
+    horizon_jobs: list[tuple[RobustnessCohort, SensitivitySpecification]] = []
+    for specification in registry["horizon"]:
+        source = native if specification.cohort_type == "native" else common
+        horizon_jobs.append((source[specification.outcome_horizon_days], specification))
+    temporal_jobs = [
+        (build_temporal_cutoff_cohort(calibration, specification), specification)
+        for specification in registry["temporal"]
+    ]
+    t20_cohort = next(
+        cohort
+        for cohort, specification in temporal_jobs
+        if specification.specification_id == "T20"
+    )
+    verify_t20_reproduction(t20_cohort, calibration)
+
+    anchor_spec = registry["price"][0]
+    anchor_cohort = price_jobs[0][0]
+    anchor_evaluated = evaluate_sensitivity_fit(
+        fit_sensitivity_specification(anchor_cohort, anchor_spec, design),
+        anchor_cohort,
+        anchor_spec,
+        design,
+    )
+    actual_snapshot = _snapshot_from_evaluated(
+        anchor_evaluated, anchor_cohort, anchor_spec
+    )
+    phase3b_config = load_calibration_model_config(paths["calibration_model"])
+    expected_phase3b = analyze_logistic_calibration(calibration, phase3b_config)
+    expected_snapshot = _snapshot_from_phase3b(expected_phase3b, calibration)
+    verify_anchor_reproduction(
+        actual_snapshot,
+        expected_snapshot,
+        rtol=design.anchor_rtol,
+        atol=design.anchor_atol,
+    )
+
+    anchor_price = actual_snapshot.price_coefficient
+    anchor_delivery = actual_snapshot.delivery_coefficient
+    tables: dict[str, pd.DataFrame] = {}
+    warnings: list[str] = []
+    for dimension, jobs in (
+        ("price", price_jobs),
+        ("delivery", delivery_jobs),
+        ("horizon", horizon_jobs),
+        ("temporal", temporal_jobs),
+    ):
+        table, dimension_warnings = _evaluate_table(
+            jobs,
+            design,
+            anchor_price=anchor_price,
+            anchor_delivery=anchor_delivery,
+        )
+        tables[dimension] = table
+        warnings.extend(dimension_warnings)
+    return Phase3CRobustnessResult(
+        tables=tables,
+        input_integrity={},
+        protected_hashes_before={},
+        protected_hashes_after={},
+        anchor_reproduced=True,
+        native_c180_reproduced=True,
+        t20_reproduced=True,
+        log_loss_epsilon=design.log_loss_epsilon,
+        calibration_logit_epsilon=design.calibration_logit_epsilon,
+        warnings=tuple(warnings),
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=Path("configs/robustness_design.yaml"),
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("outputs/calibration"),
+    )
+    parser.add_argument(
+        "--report",
+        type=Path,
+        default=Path("outputs/reports/olist_phase3c_robustness_analysis.md"),
+    )
+    arguments = parser.parse_args(argv)
+    try:
+        design = load_robustness_design(arguments.config)
+        result = run_phase3c_robustness(
+            design=design,
+            output_dir=arguments.output_dir,
+            report_path=arguments.report,
+        )
+    except (FileNotFoundError, ValueError, AssertionError, RuntimeError) as error:
+        parser.exit(2, f"Phase 3C robustness analysis failed: {error}\n")
+    print(
+        "Phase 3C robustness outputs written; "
+        f"protected inputs unchanged={all(result.input_integrity.values())}."
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -10,6 +10,7 @@ from sme_sim.data.calibration_robustness import (
     APPROVED_OUTPUT_COLUMNS,
     AnchorReproductionError,
     Phase3BAnchorSnapshot,
+    Phase3CRobustnessResult,
     RobustnessDesign,
     SensitivitySpecification,
     build_common_horizon_cohorts,
@@ -21,12 +22,16 @@ from sme_sim.data.calibration_robustness import (
     build_temporal_cutoff_cohort,
     evaluate_sensitivity_fit,
     fit_sensitivity_specification,
+    hash_protected_paths,
     make_phase3b_adapter,
+    render_phase3c_report,
+    run_phase3c_robustness,
     validate_one_at_a_time,
     verify_anchor_reproduction,
     verify_native_180_reproduction,
     verify_t20_reproduction,
     warning_signature,
+    write_phase3c_artifacts,
 )
 from sme_sim.data.calibration_dataset import CalibrationDesign
 
@@ -603,3 +608,136 @@ def test_stability_row_uses_approved_schema_without_selection_fields(
     assert row["holdout_average_precision"] == evaluated.holdout_metrics.average_precision
     assert row["is_anchor"] is True
     assert not any(name.startswith("selected_") for name in row)
+
+
+@pytest.fixture
+def robustness_result(fit_frame: pd.DataFrame) -> Phase3CRobustnessResult:
+    design = RobustnessDesign.from_mapping(design_mapping())
+    spec = _registry_spec("price", "A0")
+    cohort = build_frozen_split_cohort(fit_frame, spec)
+    evaluated = evaluate_sensitivity_fit(
+        fit_sensitivity_specification(cohort, spec, design), cohort, spec, design
+    )
+    base = build_stability_row(evaluated, cohort, spec)
+    tables = {}
+    for dimension in ("price", "delivery", "horizon", "temporal"):
+        row = dict(base)
+        row["dimension"] = dimension
+        tables[dimension] = pd.DataFrame([row], columns=APPROVED_OUTPUT_COLUMNS)
+    return Phase3CRobustnessResult(
+        tables=tables,
+        input_integrity={},
+        protected_hashes_before={},
+        protected_hashes_after={},
+        anchor_reproduced=True,
+        native_c180_reproduced=True,
+        t20_reproduced=True,
+        log_loss_epsilon=1e-15,
+        calibration_logit_epsilon=1e-12,
+        warnings=("synthetic warning retained",),
+    )
+
+
+def test_writers_create_only_approved_phase3c_artifacts(
+    tmp_path: object,
+    robustness_result: Phase3CRobustnessResult,
+) -> None:
+    output_dir = tmp_path / "calibration"
+    report_path = tmp_path / "report.md"
+    write_phase3c_artifacts(robustness_result, output_dir, report_path)
+
+    assert sorted(path.name for path in output_dir.iterdir()) == [
+        "phase3c_delivery_robustness.csv",
+        "phase3c_horizon_robustness.csv",
+        "phase3c_price_robustness.csv",
+        "phase3c_temporal_robustness.csv",
+    ]
+    for path in output_dir.glob("*.csv"):
+        assert tuple(pd.read_csv(path).columns) == APPROVED_OUTPUT_COLUMNS
+    assert report_path.exists()
+
+
+def test_report_preserves_conflicting_results_without_recommendation(
+    robustness_result: Phase3CRobustnessResult,
+) -> None:
+    report = render_phase3c_report(robustness_result)
+
+    assert "Average Precision (AP)" in report
+    assert "No alternative is ranked or selected" in report
+    assert "native horizon" in report.lower()
+    assert "common 270-day-observable" in report.lower()
+    assert "synthetic warning retained" in report
+    assert "1e-15" in report and "1e-12" in report
+    assert not any(term in report.lower() for term in ["recommended_model", "winner"])
+
+
+def test_runner_hash_verifies_every_protected_input_before_and_after(
+    tmp_path: object,
+    robustness_result: Phase3CRobustnessResult,
+) -> None:
+    protected_a = tmp_path / "input.csv"
+    protected_b = tmp_path / "config.yaml"
+    protected_a.write_text("a", encoding="utf-8")
+    protected_b.write_text("b", encoding="utf-8")
+    design = replace(
+        RobustnessDesign.from_mapping(design_mapping()),
+        protected_inputs={"input": str(protected_a), "config": str(protected_b)},
+    )
+    result = run_phase3c_robustness(
+        design=design,
+        output_dir=tmp_path / "out",
+        report_path=tmp_path / "report.md",
+        analysis_factory=lambda: robustness_result,
+    )
+
+    assert all(result.input_integrity.values())
+    assert result.protected_hashes_before == result.protected_hashes_after
+
+
+def test_runner_hard_stops_if_protected_input_changes(
+    tmp_path: object,
+    robustness_result: Phase3CRobustnessResult,
+) -> None:
+    protected = tmp_path / "input.csv"
+    protected.write_text("before", encoding="utf-8")
+    design = replace(
+        RobustnessDesign.from_mapping(design_mapping()),
+        protected_inputs={"input": str(protected)},
+    )
+
+    def mutate() -> Phase3CRobustnessResult:
+        protected.write_text("after", encoding="utf-8")
+        return robustness_result
+
+    with pytest.raises(RuntimeError, match="Protected input changed"):
+        run_phase3c_robustness(
+            design=design,
+            output_dir=tmp_path / "out",
+            report_path=tmp_path / "report.md",
+            analysis_factory=mutate,
+        )
+
+
+def test_runner_rejects_output_path_aliasing_protected_input(
+    tmp_path: object,
+    robustness_result: Phase3CRobustnessResult,
+) -> None:
+    protected = tmp_path / "report.md"
+    protected.write_text("protected", encoding="utf-8")
+    design = replace(
+        RobustnessDesign.from_mapping(design_mapping()),
+        protected_inputs={"report": str(protected)},
+    )
+
+    with pytest.raises(ValueError, match="aliases protected"):
+        run_phase3c_robustness(
+            design=design,
+            output_dir=tmp_path / "out",
+            report_path=protected,
+            analysis_factory=lambda: robustness_result,
+        )
+
+
+def test_hash_protected_paths_rejects_missing_input(tmp_path: object) -> None:
+    with pytest.raises(FileNotFoundError):
+        hash_protected_paths({"missing": tmp_path / "missing.csv"})
