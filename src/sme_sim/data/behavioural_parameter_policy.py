@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import argparse
+from dataclasses import dataclass, replace
 from enum import Enum
+from hashlib import sha256
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Mapping
@@ -930,3 +932,330 @@ def build_evidence_matrix(
             }
         )
     return pd.DataFrame(rows, columns=EVIDENCE_MATRIX_COLUMNS)
+
+
+@dataclass(frozen=True)
+class Phase3DPolicyResult:
+    """Validated policy, descriptive evidence, and integrity state."""
+
+    policy: BehaviouralParameterPolicy
+    evidence_summary: Mapping[str, object]
+    evidence_matrix: pd.DataFrame
+    protected_hashes_before: Mapping[str, str]
+    protected_hashes_after: Mapping[str, str]
+    input_integrity: Mapping[str, bool]
+
+
+def build_phase3d_result(
+    policy: BehaviouralParameterPolicy,
+    evidence: Phase3DEvidenceBundle,
+) -> Phase3DPolicyResult:
+    """Assemble descriptive Phase 3D output without estimating any parameter."""
+
+    return Phase3DPolicyResult(
+        policy=policy,
+        evidence_summary=summarize_frozen_evidence(evidence),
+        evidence_matrix=build_evidence_matrix(policy, evidence),
+        protected_hashes_before=MappingProxyType({}),
+        protected_hashes_after=MappingProxyType({}),
+        input_integrity=MappingProxyType({}),
+    )
+
+
+def _markdown_table(frame: pd.DataFrame) -> list[str]:
+    if frame.empty:
+        return ["No rows available."]
+    headers = [str(column) for column in frame.columns]
+    lines = [
+        "| " + " | ".join(headers) + " |",
+        "| " + " | ".join("---" for _ in headers) + " |",
+    ]
+    for row in frame.itertuples(index=False, name=None):
+        values = []
+        for value in row:
+            if pd.isna(value):
+                values.append("NA")
+            elif isinstance(value, float):
+                values.append(f"{value:.6g}")
+            else:
+                values.append(str(value).replace("|", ";").replace("\n", " "))
+        lines.append("| " + " | ".join(values) + " |")
+    return lines
+
+
+def _summary_frame(
+    summary: Mapping[str, object], name: str, columns: tuple[str, ...]
+) -> pd.DataFrame:
+    records = summary.get(name, ())
+    frame = pd.DataFrame(list(records))
+    return frame.loc[:, [column for column in columns if column in frame.columns]]
+
+
+def render_phase3d_report(result: Phase3DPolicyResult) -> str:
+    """Render evidence, researcher decisions, and deferred numerical choices."""
+
+    coefficient_columns = (
+        "model",
+        "term",
+        "coefficient",
+        "clustered_se",
+        "ci_lower",
+        "ci_upper",
+    )
+    metric_columns = (
+        "model",
+        "split",
+        "n",
+        "positives",
+        "positive_rate",
+        "roc_auc",
+        "average_precision",
+    )
+    robustness_columns = (
+        "specification_id",
+        "cohort_type",
+        "train_rows",
+        "train_positives",
+        "holdout_rows",
+        "holdout_positives",
+        "price_coefficient",
+        "price_ci_lower",
+        "price_ci_upper",
+        "delivery_coefficient",
+        "delivery_ci_lower",
+        "delivery_ci_upper",
+        "holdout_roc_auc",
+        "holdout_average_precision",
+    )
+    integrity = (
+        "pending runner verification"
+        if not result.input_integrity
+        else str(all(result.input_integrity.values()))
+    )
+    lines = [
+        "# Olist Phase 3D behavioural-parameter evidence policy",
+        "",
+        "## 1. Purpose",
+        "",
+        "Phase 3D records a researcher-authored methodological policy. No classification was automatically inferred from a coefficient, confidence interval, p-value, discrimination metric, calibration diagnostic, or composite score.",
+        "",
+        "## 2. Evidence boundary",
+        "",
+        "The Brazilian Olist dataset provides associative proxy-calibration evidence and does not establish Malaysian behavioural parameters, causal effects, or predictive validity.",
+        "",
+        "## 3. Frozen Phase 3B/3C evidence and integrity",
+        "",
+        f"Protected Phase 3B/3C inputs unchanged: {integrity}.",
+        "",
+        "### Phase 3B coefficients",
+        "",
+        *_markdown_table(
+            _summary_frame(result.evidence_summary, "phase3b_coefficients", coefficient_columns)
+        ),
+        "",
+        "### Phase 3B train/holdout metrics",
+        "",
+        *_markdown_table(
+            _summary_frame(result.evidence_summary, "phase3b_metrics", metric_columns)
+        ),
+        "",
+        "### Phase 3C price robustness",
+        "",
+        *_markdown_table(
+            _summary_frame(result.evidence_summary, "phase3c_price", robustness_columns)
+        ),
+        "",
+        "### Phase 3C delivery robustness",
+        "",
+        *_markdown_table(
+            _summary_frame(result.evidence_summary, "phase3c_delivery", robustness_columns)
+        ),
+        "",
+        "### Phase 3C horizon robustness",
+        "",
+        *_markdown_table(
+            _summary_frame(result.evidence_summary, "phase3c_horizon", robustness_columns)
+        ),
+        "",
+        "### Phase 3C temporal robustness",
+        "",
+        *_markdown_table(
+            _summary_frame(result.evidence_summary, "phase3c_temporal", robustness_columns)
+        ),
+        "",
+        "## 4. Evidence-status taxonomy",
+        "",
+        "The only permitted statuses are PROXY_CALIBRATED, UNCERTAINTY_BOUNDED_PROXY, SCENARIO_CONTROLLED, and EXCLUDED_BEHAVIOURAL_EFFECT. They are policy decisions, not ordered grades.",
+        "",
+        "## 5. Baseline/intercept assessment",
+        "",
+        "The population-wide baseline is PROXY_CALIBRATED but NOT_YET_SIMULATOR_READY. No history-state-specific primary baseline is authorized. The 180-day Olist probability is not converted to a weekly, daily, annualised, hazard, or per-opportunity probability.",
+        "",
+        "## 6. Price assessment",
+        "",
+        "Price behavioural sensitivity is SCENARIO_CONTROLLED. Price input scenarios are distinct from price behavioural sensitivity. The positive Olist estimate is not sign-reversed, and no low/base/high behavioural coefficient is manufactured from it.",
+        "",
+        "## 7. Delivery assessment",
+        "",
+        "Delivery is UNCERTAINTY_BOUNDED_PROXY using signed_delivery_difference_days. Empirical uncertainty is a future scenario/sweep range: zero and positive coefficient values remain representable, incompatible representations are not pooled, and extrema are not treated as a probability distribution.",
+        "",
+        "Any theory-, literature-, or expert-directed delivery scenario must be labelled external-assumption evidence and remain separate from empirical Olist uncertainty; it cannot rewrite or truncate the empirical interval.",
+        "",
+        "## 8. History-state assessment",
+        "",
+        "The first_purchase/returning distinction remains a structural agent state. Its sparse behavioural coefficient is EXCLUDED_BEHAVIOURAL_EFFECT and is not a primary simulator parameter.",
+        "",
+        "## 9. Uncertainty-method comparison",
+        "",
+        "A clustered Wald interval is transparent but represents one specification. A robustness envelope reflects instability but cannot pool incompatible units and is not a distribution. The approved hybrid researcher-declared approach combines an eligible same-scale central proxy, clustered uncertainty, same-scale temporal evidence, and an explicit zero-effect case in a future sweep.",
+        "",
+        "## 10. Scale-comparability restrictions",
+        "",
+        "Signed days, binary late, late-only days, category-relative log price, and absolute log expenditure are different constructs. Their raw coefficients are not averaged, pooled, or used to create common numerical bounds.",
+        "",
+        "## 11. Final-refit eligibility",
+        "",
+        "A later population-wide baseline refit is conditional on simulator opportunity/time semantics. A later signed-days delivery refit may supply a central proxy only. Price and history-state behavioural coefficients are not eligible for refits intended to manufacture simulator parameters.",
+        "",
+        "## 12. Simulator-role implications",
+        "",
+        "No numerical simulator coefficient or uncertainty range is selected. No parameter distribution was created. Structural state, scenario input, behavioural response sensitivity, and empirical proxy uncertainty remain distinct.",
+        "",
+        "## 13. Parameter evidence matrix",
+        "",
+        *_markdown_table(result.evidence_matrix),
+        "",
+        "## 14. Proposal alignment and unresolved researcher choices",
+        "",
+        "The exploratory decision-support boundary remains intact. Later work must define the baseline opportunity/time mapping, separately justify price-sensitivity assumptions, approve the numerical signed-days delivery sweep, and independently justify any sampling distribution or expert directional constraint.",
+        "",
+        "## 15. Explicitly deferred numerical decisions",
+        "",
+        "No model was fit in Phase 3D. No full-data refit or simulation is performed. No simulator coefficient was created. No parameter sampling was performed. No CustomerAgent equation exists. No Phase 4 simulation functionality was started.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def resolve_protected_evidence_paths(
+    policy: BehaviouralParameterPolicy,
+    repository_root: str | Path,
+) -> Mapping[str, Path]:
+    """Resolve the Phase 3B/3C evidence that must remain byte-identical."""
+
+    root = Path(repository_root).resolve()
+    return MappingProxyType(
+        {
+            name: (root / relative_path).resolve()
+            for name, relative_path in policy.evidence_sources.items()
+            if name != "proposal"
+        }
+    )
+
+
+def hash_protected_evidence(paths: Mapping[str, str | Path]) -> dict[str, str]:
+    """Calculate SHA-256 digests without importing any estimator module."""
+
+    hashes: dict[str, str] = {}
+    for name, raw_path in paths.items():
+        path = Path(raw_path)
+        if not path.is_file():
+            raise FileNotFoundError(f"Protected evidence not found: {path}")
+        digest = sha256()
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        hashes[name] = digest.hexdigest()
+    return hashes
+
+
+def validate_phase3d_output_path(
+    report_path: str | Path,
+    protected_paths: Mapping[str, str | Path],
+) -> None:
+    """Prevent the generated report from overwriting frozen evidence."""
+
+    report = Path(report_path).resolve()
+    protected = {Path(path).resolve() for path in protected_paths.values()}
+    if report in protected:
+        raise ValueError(f"Phase 3D report aliases protected evidence: {report}")
+
+
+def run_phase3d_policy(
+    *,
+    policy_path: str | Path,
+    repository_root: str | Path,
+    report_path: str | Path,
+) -> Phase3DPolicyResult:
+    """Validate policy/evidence, render the report, and verify source integrity."""
+
+    policy = load_behavioural_parameter_policy(policy_path)
+    protected = resolve_protected_evidence_paths(policy, repository_root)
+    validate_phase3d_output_path(report_path, protected)
+    before = hash_protected_evidence(protected)
+    result: Phase3DPolicyResult | None = None
+    caught: BaseException | None = None
+    try:
+        evidence = load_phase3d_evidence(policy, repository_root)
+        result = build_phase3d_result(policy, evidence)
+        report = Path(report_path)
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text(render_phase3d_report(result), encoding="utf-8")
+    except BaseException as error:
+        caught = error
+    finally:
+        after = hash_protected_evidence(protected)
+    changed = [name for name in before if before[name] != after[name]]
+    if changed:
+        raise RuntimeError(
+            "Protected evidence changed during Phase 3D: " + ", ".join(changed)
+        ) from caught
+    if caught is not None:
+        raise caught
+    if result is None:
+        raise AssertionError("Phase 3D policy run did not produce a result")
+    final = replace(
+        result,
+        protected_hashes_before=MappingProxyType(before),
+        protected_hashes_after=MappingProxyType(after),
+        input_integrity=MappingProxyType(
+            {name: before[name] == after[name] for name in before}
+        ),
+    )
+    Path(report_path).write_text(render_phase3d_report(final), encoding="utf-8")
+    return final
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the read-only Phase 3D policy/report workflow."""
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--policy",
+        type=Path,
+        default=Path("configs/behavioural_parameter_policy.yaml"),
+    )
+    parser.add_argument(
+        "--report",
+        type=Path,
+        default=Path("outputs/reports/olist_phase3d_parameter_evidence.md"),
+    )
+    parser.add_argument("--repository-root", type=Path, default=Path.cwd())
+    arguments = parser.parse_args(argv)
+    try:
+        result = run_phase3d_policy(
+            policy_path=arguments.policy,
+            repository_root=arguments.repository_root,
+            report_path=arguments.report,
+        )
+    except (ConfigError, FileNotFoundError, ValueError, RuntimeError) as error:
+        parser.exit(2, f"Phase 3D policy generation failed: {error}\n")
+    print(
+        f"Phase 3D report written to {arguments.report}; "
+        f"verified {len(result.input_integrity)} protected evidence inputs."
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

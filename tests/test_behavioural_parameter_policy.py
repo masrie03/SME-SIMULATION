@@ -6,6 +6,9 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+import yaml
+
+import sme_sim.data.behavioural_parameter_policy as policy_module
 
 from sme_sim.config import ConfigError
 from sme_sim.data.behavioural_parameter_policy import (
@@ -13,9 +16,12 @@ from sme_sim.data.behavioural_parameter_policy import (
     BehaviouralParameterPolicy,
     EVIDENCE_MATRIX_COLUMNS,
     EvidenceStatus,
+    build_phase3d_result,
     build_evidence_matrix,
     find_forbidden_policy_paths,
     load_phase3d_evidence,
+    render_phase3d_report,
+    run_phase3d_policy,
 )
 
 
@@ -418,6 +424,20 @@ def write_synthetic_policy_and_evidence(
     return policy, paths
 
 
+def write_synthetic_runner_inputs(root: Path) -> tuple[Path, dict[str, Path]]:
+    policy, paths = write_synthetic_policy_and_evidence(root)
+    values = policy_mapping()
+    values["evidence_sources"] = {
+        name: str(path.relative_to(root)).replace("\\", "/")
+        for name, path in paths.items()
+    }
+    policy_path = root / "behavioural_parameter_policy.yaml"
+    policy_path.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
+    # Ensure the serialized policy has the same approved semantics.
+    assert BehaviouralParameterPolicy.from_yaml(policy_path) == policy
+    return policy_path, paths
+
+
 def test_load_evidence_requires_exact_phase3c_identities(tmp_path: Path) -> None:
     policy, paths = write_synthetic_policy_and_evidence(tmp_path)
     temporal = pd.read_csv(paths["phase3c_temporal"])
@@ -518,3 +538,72 @@ def test_matrix_has_no_selection_or_numeric_parameter_fields(tmp_path: Path) -> 
         "recommended_model",
     }
     assert forbidden.isdisjoint(matrix.columns)
+
+
+def test_report_states_all_methodological_boundaries(tmp_path: Path) -> None:
+    policy, _ = write_synthetic_policy_and_evidence(tmp_path)
+    evidence = load_phase3d_evidence(policy, tmp_path)
+    result = build_phase3d_result(policy, evidence)
+    report = render_phase3d_report(result)
+    required = [
+        "researcher-authored",
+        "No numerical simulator coefficient or uncertainty range is selected",
+        "population-wide",
+        "NOT_YET_SIMULATOR_READY",
+        "Price input scenarios are distinct from price behavioural sensitivity",
+        "zero and positive coefficient values remain representable",
+        "external-assumption evidence",
+        "does not establish Malaysian",
+        "No model was fit in Phase 3D",
+        "No full-data refit or simulation is performed",
+        "No parameter distribution was created",
+        "No Phase 4 simulation functionality was started",
+    ]
+    assert all(text in report for text in required)
+
+
+def test_runner_rejects_report_path_that_aliases_protected_input(
+    tmp_path: Path,
+) -> None:
+    policy_path, paths = write_synthetic_runner_inputs(tmp_path)
+    with pytest.raises(ValueError, match="aliases protected evidence"):
+        run_phase3d_policy(
+            policy_path=policy_path,
+            repository_root=tmp_path,
+            report_path=paths["phase3c_report"],
+        )
+
+
+def test_runner_detects_mid_run_protected_evidence_mutation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    policy_path, paths = write_synthetic_runner_inputs(tmp_path)
+    original = policy_module.render_phase3d_report
+
+    def mutate_then_render(result):
+        paths["phase3c_price"].write_text("mutated", encoding="utf-8")
+        return original(result)
+
+    monkeypatch.setattr(policy_module, "render_phase3d_report", mutate_then_render)
+    with pytest.raises(RuntimeError, match="changed during Phase 3D"):
+        run_phase3d_policy(
+            policy_path=policy_path,
+            repository_root=tmp_path,
+            report_path=tmp_path / "phase3d.md",
+        )
+
+
+def test_runner_does_not_call_any_model_fitter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    policy_path, _ = write_synthetic_runner_inputs(tmp_path)
+    monkeypatch.setattr(
+        "sme_sim.data.logistic_calibration.fit_model",
+        lambda *args, **kwargs: pytest.fail("fit called"),
+    )
+    result = run_phase3d_policy(
+        policy_path=policy_path,
+        repository_root=tmp_path,
+        report_path=tmp_path / "phase3d.md",
+    )
+    assert all(result.input_integrity.values())
