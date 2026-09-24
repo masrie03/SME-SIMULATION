@@ -5,6 +5,7 @@ from dataclasses import replace
 import numpy as np
 import pandas as pd
 import pytest
+import sme_sim.data.calibration_robustness as robustness
 
 from sme_sim.data.calibration_robustness import (
     APPROVED_OUTPUT_COLUMNS,
@@ -13,6 +14,7 @@ from sme_sim.data.calibration_robustness import (
     Phase3CRobustnessResult,
     RobustnessDesign,
     SensitivitySpecification,
+    analyze_robustness,
     build_common_horizon_cohorts,
     build_frozen_split_cohort,
     build_horizon_foundation,
@@ -359,6 +361,52 @@ def test_alternative_feature_missingness_drops_rows_without_imputation(
     assert cohort.safeguards["no_imputation"]
 
 
+def test_alternative_missingness_at_first_holdout_row_preserves_frozen_boundary(
+    sensitivity_frame: pd.DataFrame,
+) -> None:
+    spec = _registry_spec("price", "A1")
+    original_boundary = pd.to_datetime(
+        sensitivity_frame.loc[
+            sensitivity_frame["temporal_split"].eq("holdout"), "index_timestamp"
+        ]
+    ).min()
+    sensitivity_frame.loc[16, "log_index_episode_item_price_total"] = np.nan
+    cohort = build_frozen_split_cohort(sensitivity_frame, spec)
+
+    assert cohort.holdout_start_timestamp == original_boundary
+    assert 16 not in cohort.assigned.index
+    assert cohort.assigned["temporal_split"].equals(
+        sensitivity_frame.loc[cohort.assigned.index, "temporal_split"]
+    )
+
+
+def test_exclusion_audit_tracks_split_class_and_feature_missingness(
+    sensitivity_frame: pd.DataFrame,
+) -> None:
+    spec = _registry_spec("price", "A1")
+    sensitivity_frame.loc[1, "log_index_episode_item_price_total"] = np.nan
+    sensitivity_frame.loc[14, "log_index_episode_item_price_total"] = np.nan
+    sensitivity_frame.loc[16, "log_index_episode_item_price_total"] = np.nan
+    cohort = build_frozen_split_cohort(sensitivity_frame, spec)
+    row = build_stability_row(
+        evaluate_sensitivity_fit(
+            fit_sensitivity_specification(cohort, spec, RobustnessDesign.from_mapping(design_mapping())),
+            cohort,
+            spec,
+            RobustnessDesign.from_mapping(design_mapping()),
+        ),
+        cohort,
+        spec,
+    )
+
+    assert row["source_rows"] == 20
+    assert row["excluded_train_rows"] == 1
+    assert row["excluded_purged_rows"] == 1
+    assert row["excluded_holdout_rows"] == 1
+    assert row["excluded_price_feature_rows"] == 3
+    assert row["excluded_train_positives"] == int(sensitivity_frame.loc[1, "repeat_within_180d"])
+
+
 @pytest.fixture
 def frame_with_ties(sensitivity_frame: pd.DataFrame) -> pd.DataFrame:
     frame = sensitivity_frame.copy(deep=True)
@@ -566,6 +614,33 @@ def _anchor_snapshot(**changes: object) -> Phase3BAnchorSnapshot:
         "calibration_difference": 0.001,
         "calibration_intercept": -0.2,
         "calibration_slope": 0.8,
+        "coefficient_records": (
+            ("const", -4.0, 0.1, -40.0, 0.0, -4.2, -3.8, 0.018, 0.015, 0.022),
+            (
+                "category_log_relative_price",
+                0.1,
+                0.05,
+                2.0,
+                0.04,
+                0.002,
+                0.198,
+                1.105,
+                1.002,
+                1.219,
+            ),
+            (
+                "signed_delivery_difference_days",
+                -0.02,
+                0.01,
+                -2.0,
+                0.04,
+                -0.04,
+                -0.001,
+                0.98,
+                0.961,
+                0.999,
+            ),
+        ),
     }
     values.update(changes)
     return Phase3BAnchorSnapshot(**values)
@@ -580,6 +655,29 @@ def test_anchor_reproduction_uses_fixed_tolerances_and_exact_semantics() -> None
         verify_anchor_reproduction(changed, expected, rtol=1e-9, atol=1e-12)
     with pytest.raises(ValueError, match="frozen"):
         verify_anchor_reproduction(expected, expected, rtol=1e-8, atol=1e-12)
+
+
+def test_anchor_reproduction_rejects_clustered_inference_and_schema_changes() -> None:
+    expected = _anchor_snapshot()
+    changed_records = list(expected.coefficient_records)
+    changed = list(changed_records[1])
+    changed[2] = 999.0
+    changed_records[1] = tuple(changed)
+
+    with pytest.raises(AnchorReproductionError):
+        verify_anchor_reproduction(
+            replace(expected, coefficient_records=tuple(changed_records)),
+            expected,
+            rtol=1e-9,
+            atol=1e-12,
+        )
+    with pytest.raises(AnchorReproductionError, match="output_schema"):
+        verify_anchor_reproduction(
+            replace(expected, output_schema=expected.output_schema[:-1]),
+            expected,
+            rtol=1e-9,
+            atol=1e-12,
+        )
 
 
 def test_anchor_warning_semantics_are_order_independent_but_content_exact() -> None:
@@ -608,6 +706,40 @@ def test_stability_row_uses_approved_schema_without_selection_fields(
     assert row["holdout_average_precision"] == evaluated.holdout_metrics.average_precision
     assert row["is_anchor"] is True
     assert not any(name.startswith("selected_") for name in row)
+
+
+def test_prediction_numerical_failure_is_retained_and_next_fit_continues(
+    fit_frame: pd.DataFrame,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    design = RobustnessDesign.from_mapping(design_mapping())
+    first = _registry_spec("price", "A0")
+    second = _registry_spec("price", "A1")
+    jobs = [
+        (build_frozen_split_cohort(fit_frame, first), first),
+        (build_frozen_split_cohort(fit_frame, second), second),
+    ]
+    original = robustness.predict_probabilities
+
+    def bad_first_holdout(fitted: object, frame: pd.DataFrame, split: str, config: object) -> object:
+        result = original(fitted, frame, split, config)
+        if fitted.model_name == "A0" and split == "holdout":
+            return replace(
+                result,
+                values=pd.Series(np.nan, index=frame.index),
+                minimum=None,
+                maximum=None,
+                non_finite_count=len(frame),
+                warnings=("non-finite prediction fixture",),
+            )
+        return result
+
+    monkeypatch.setattr(robustness, "predict_probabilities", bad_first_holdout)
+    evaluated = analyze_robustness(jobs, design)
+
+    assert evaluated[0].fit.fit_succeeded is False
+    assert any("non-finite" in warning for warning in evaluated[0].warnings)
+    assert evaluated[1].fit.fit_succeeded is True
 
 
 @pytest.fixture
@@ -741,6 +873,23 @@ def test_runner_rejects_output_path_aliasing_protected_input(
 def test_hash_protected_paths_rejects_missing_input(tmp_path: object) -> None:
     with pytest.raises(FileNotFoundError):
         hash_protected_paths({"missing": tmp_path / "missing.csv"})
+
+
+@pytest.mark.parametrize(
+    "missing_key",
+    [
+        "phase3b_coefficients",
+        "phase3b_metrics",
+        "phase3b_holdout_calibration",
+        "phase3b_report",
+    ],
+)
+def test_design_requires_every_mandatory_protected_input(missing_key: str) -> None:
+    mapping = design_mapping()
+    mapping["protected_inputs"].pop(missing_key)
+
+    with pytest.raises(ValueError, match="protected_inputs missing required keys"):
+        RobustnessDesign.from_mapping(mapping)
 
 
 def test_phase3c_documentation_records_verified_boundaries() -> None:

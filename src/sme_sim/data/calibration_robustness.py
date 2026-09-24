@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -54,6 +54,19 @@ DELIVERY_ALTERNATIVES = {
 OUTCOME_HORIZONS = {"C90": 90, "C180": 180, "C270": 270}
 HORIZON_COHORTS = ("native", "common_270_observable")
 TEMPORAL_FRACTIONS = (0.10, 0.15, 0.20, 0.25)
+REQUIRED_PROTECTED_INPUT_KEYS = {
+    "calibration_dataset",
+    "calibration_design",
+    "calibration_model",
+    "historical_feature_foundation",
+    "temporal_index",
+    "order_items",
+    "products",
+    "phase3b_coefficients",
+    "phase3b_metrics",
+    "phase3b_holdout_calibration",
+    "phase3b_report",
+}
 APPROVED_OUTPUT_COLUMNS = (
     "dimension",
     "specification_id",
@@ -75,6 +88,21 @@ APPROVED_OUTPUT_COLUMNS = (
     "train_returning_positives",
     "holdout_returning_rows",
     "holdout_returning_positives",
+    "source_rows",
+    "retained_rows",
+    "excluded_rows",
+    "excluded_price_feature_rows",
+    "excluded_delivery_feature_rows",
+    "excluded_outcome_rows",
+    "excluded_train_rows",
+    "excluded_train_positives",
+    "excluded_train_negatives",
+    "excluded_purged_rows",
+    "excluded_purged_positives",
+    "excluded_purged_negatives",
+    "excluded_holdout_rows",
+    "excluded_holdout_positives",
+    "excluded_holdout_negatives",
     "price_coefficient",
     "price_clustered_se",
     "price_ci_lower",
@@ -138,6 +166,7 @@ class RobustnessCohort:
     purged: pd.DataFrame
     holdout: pd.DataFrame
     safeguards: dict[str, bool]
+    exclusion_audit: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -186,6 +215,7 @@ class Phase3BAnchorSnapshot:
     calibration_difference: float
     calibration_intercept: float
     calibration_slope: float
+    coefficient_records: tuple[tuple[Any, ...], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -312,6 +342,12 @@ class RobustnessDesign:
             for key, value in protected.items()
         ):
             errors.append("protected_inputs must be a non-empty string mapping")
+        elif missing_protected := sorted(
+            REQUIRED_PROTECTED_INPUT_KEYS - set(protected)
+        ):
+            errors.append(
+                f"protected_inputs missing required keys: {missing_protected}"
+            )
         if errors:
             raise ValueError("Invalid robustness design: " + "; ".join(errors))
 
@@ -508,6 +544,7 @@ def _cohort_from_assigned(
     holdout_fraction: float,
     holdout_start: pd.Timestamp,
     safeguards: dict[str, bool],
+    exclusion_audit: dict[str, int] | None = None,
 ) -> RobustnessCohort:
     labels = pd.to_numeric(assigned[outcome], errors="raise")
     if labels.isna().any() or not labels.isin([0, 1]).all():
@@ -527,6 +564,7 @@ def _cohort_from_assigned(
         purged=output.loc[output["temporal_split"].eq("purged")].copy(),
         holdout=output.loc[output["temporal_split"].eq("holdout")].copy(),
         safeguards=dict(safeguards),
+        exclusion_audit=dict(exclusion_audit or {}),
     )
 
 
@@ -671,6 +709,14 @@ def _complete_case_for_specification(
     frame: pd.DataFrame,
     specification: SensitivitySpecification,
 ) -> pd.DataFrame:
+    complete, _ = _complete_case_with_audit(frame, specification)
+    return complete
+
+
+def _complete_case_with_audit(
+    frame: pd.DataFrame,
+    specification: SensitivitySpecification,
+) -> tuple[pd.DataFrame, dict[str, int]]:
     required = {
         "customer_unique_id",
         "episode_index",
@@ -686,23 +732,44 @@ def _complete_case_for_specification(
     output["index_timestamp"] = pd.to_datetime(
         output["index_timestamp"], errors="raise", format="mixed"
     )
-    numeric = [
-        specification.price_feature,
-        specification.delivery_feature,
-        specification.outcome,
-    ]
-    converted = output[numeric].apply(pd.to_numeric, errors="coerce")
-    finite = pd.Series(
-        np.isfinite(converted.to_numpy(dtype=float)).all(axis=1),
-        index=output.index,
+    price = pd.to_numeric(output[specification.price_feature], errors="coerce")
+    delivery = pd.to_numeric(output[specification.delivery_feature], errors="coerce")
+    outcome = pd.to_numeric(output[specification.outcome], errors="coerce")
+    price_valid = pd.Series(np.isfinite(price.to_numpy(dtype=float)), index=output.index)
+    delivery_valid = pd.Series(
+        np.isfinite(delivery.to_numpy(dtype=float)), index=output.index
     )
-    output = output.loc[finite].copy()
-    output[numeric] = converted.loc[finite]
-    labels = output[specification.outcome]
-    if not labels.isin([0, 1]).all():
+    outcome_finite = pd.Series(
+        np.isfinite(outcome.to_numpy(dtype=float)), index=output.index
+    )
+    invalid_binary = outcome_finite & ~outcome.isin([0, 1])
+    if invalid_binary.any():
         raise ValueError(f"{specification.outcome} must be binary")
-    output[specification.outcome] = labels.astype(int)
-    return output
+    retained = price_valid & delivery_valid & outcome_finite
+    excluded = ~retained
+    audit: dict[str, int] = {
+        "source_rows": int(len(output)),
+        "retained_rows": int(retained.sum()),
+        "excluded_rows": int(excluded.sum()),
+        "excluded_price_feature_rows": int((~price_valid).sum()),
+        "excluded_delivery_feature_rows": int((~delivery_valid).sum()),
+        "excluded_outcome_rows": int((~outcome_finite).sum()),
+    }
+    splits = (
+        output["temporal_split"].astype("string")
+        if "temporal_split" in output.columns
+        else pd.Series("unassigned", index=output.index, dtype="string")
+    )
+    for split in ("train", "purged", "holdout"):
+        mask = excluded & splits.eq(split)
+        audit[f"excluded_{split}_rows"] = int(mask.sum())
+        audit[f"excluded_{split}_positives"] = int((mask & outcome.eq(1)).sum())
+        audit[f"excluded_{split}_negatives"] = int((mask & outcome.eq(0)).sum())
+    complete = output.loc[retained].copy()
+    complete[specification.price_feature] = price.loc[retained]
+    complete[specification.delivery_feature] = delivery.loc[retained]
+    complete[specification.outcome] = outcome.loc[retained].astype(int)
+    return complete, audit
 
 
 def build_frozen_split_cohort(
@@ -714,15 +781,20 @@ def build_frozen_split_cohort(
         raise ValueError("Frozen-split cohorts are limited to price/delivery/anchor")
     if "temporal_split" not in frame.columns:
         raise ValueError("Frozen sensitivity input requires temporal_split")
-    complete = _complete_case_for_specification(frame, specification)
-    labels = set(complete["temporal_split"].dropna().unique())
+    source = frame.copy(deep=True)
+    source["index_timestamp"] = pd.to_datetime(
+        source["index_timestamp"], errors="raise", format="mixed"
+    )
+    labels = set(source["temporal_split"].dropna().unique())
     if not labels.issubset({"train", "purged", "holdout"}):
         raise ValueError(f"Unexpected temporal_split values: {sorted(labels)}")
-    if not complete["temporal_split"].eq("holdout").any():
+    if not source["temporal_split"].eq("holdout").any():
         raise ValueError("Frozen sensitivity cohort has no holdout rows")
-    holdout_start = complete.loc[
-        complete["temporal_split"].eq("holdout"), "index_timestamp"
+    holdout_start = source.loc[
+        source["temporal_split"].eq("holdout"), "index_timestamp"
     ].min()
+    validate_temporal_split(source, holdout_start, 180)
+    complete, exclusion_audit = _complete_case_with_audit(source, specification)
     safeguards = validate_temporal_split(complete, holdout_start, 180)
     safeguards.update({"no_imputation": True, "production_split_preserved": True})
     return _cohort_from_assigned(
@@ -735,6 +807,7 @@ def build_frozen_split_cohort(
         holdout_fraction=specification.holdout_fraction,
         holdout_start=holdout_start,
         safeguards=safeguards,
+        exclusion_audit=exclusion_audit,
     )
 
 
@@ -745,7 +818,7 @@ def build_temporal_cutoff_cohort(
     """Derive an in-memory chronological split without mutating the source."""
     if specification.dimension != "temporal":
         raise ValueError("Temporal cutoff construction requires a temporal specification")
-    complete = _complete_case_for_specification(frame, specification)
+    complete, exclusion_audit = _complete_case_with_audit(frame, specification)
     holdout_start = derive_holdout_start(
         complete["index_timestamp"], specification.holdout_fraction
     )
@@ -768,6 +841,7 @@ def build_temporal_cutoff_cohort(
         holdout_fraction=specification.holdout_fraction,
         holdout_start=holdout_start,
         safeguards=safeguards,
+        exclusion_audit=exclusion_audit,
     )
 
 
@@ -900,6 +974,45 @@ def evaluate_sensitivity_fit(
     holdout_prediction = predict_probabilities(
         fitted.fitted_model, cohort.holdout, "holdout", adapter
     )
+    prediction_failures: list[str] = []
+    for prediction in (train_prediction, holdout_prediction):
+        if prediction.non_finite_count:
+            prediction_failures.append(
+                f"{prediction.split} prediction has {prediction.non_finite_count} non-finite values"
+            )
+        if prediction.minimum is not None and prediction.minimum < 0:
+            prediction_failures.append(
+                f"{prediction.split} prediction minimum is below zero"
+            )
+        if prediction.maximum is not None and prediction.maximum > 1:
+            prediction_failures.append(
+                f"{prediction.split} prediction maximum is above one"
+            )
+    if prediction_failures:
+        failure_warnings = tuple(
+            [
+                *fitted.warnings,
+                *train_prediction.warnings,
+                *holdout_prediction.warnings,
+                *prediction_failures,
+            ]
+        )
+        failed_fit = replace(
+            fitted,
+            fit_succeeded=False,
+            warnings=failure_warnings,
+            failure_message="Predicted probabilities are numerically unusable",
+        )
+        return EvaluatedSensitivityResult(
+            fit=failed_fit,
+            train_prediction=train_prediction,
+            holdout_prediction=holdout_prediction,
+            train_metrics=None,
+            holdout_metrics=None,
+            calibration_in_the_large=None,
+            calibration_slope=None,
+            warnings=failure_warnings,
+        )
     train_metrics = evaluate_probabilities(
         cohort.train[specification.outcome],
         train_prediction.values,
@@ -948,6 +1061,21 @@ def warning_signature(warnings: list[str] | tuple[str, ...]) -> tuple[str, ...]:
     return tuple(sorted(str(warning).strip() for warning in warnings))
 
 
+def _coefficient_record(coefficient: CoefficientResult) -> tuple[Any, ...]:
+    return (
+        coefficient.term,
+        coefficient.coefficient,
+        coefficient.clustered_se,
+        coefficient.z,
+        coefficient.p_value,
+        coefficient.ci_lower,
+        coefficient.ci_upper,
+        coefficient.odds_ratio,
+        coefficient.odds_ratio_ci_lower,
+        coefficient.odds_ratio_ci_upper,
+    )
+
+
 def verify_anchor_reproduction(
     actual: Phase3BAnchorSnapshot,
     expected: Phase3BAnchorSnapshot,
@@ -978,6 +1106,38 @@ def verify_anchor_reproduction(
         raise AnchorReproductionError(
             "Phase 3B anchor semantic mismatch: " + ", ".join(mismatches)
         )
+    if len(actual.coefficient_records) != len(expected.coefficient_records):
+        raise AnchorReproductionError(
+            "Phase 3B anchor coefficient record count differs"
+        )
+    for actual_record, expected_record in zip(
+        actual.coefficient_records, expected.coefficient_records, strict=True
+    ):
+        if actual_record[0] != expected_record[0]:
+            raise AnchorReproductionError(
+                "Phase 3B anchor coefficient record term schema differs"
+            )
+        actual_values = actual_record[1:]
+        expected_values = expected_record[1:]
+        if tuple(value is None for value in actual_values) != tuple(
+            value is None for value in expected_values
+        ):
+            raise AnchorReproductionError(
+                f"Phase 3B anchor missing-value state differs for {actual_record[0]}"
+            )
+        comparable_actual = [value for value in actual_values if value is not None]
+        comparable_expected = [value for value in expected_values if value is not None]
+        try:
+            np.testing.assert_allclose(
+                comparable_actual,
+                comparable_expected,
+                rtol=rtol,
+                atol=atol,
+            )
+        except AssertionError as error:
+            raise AnchorReproductionError(
+                f"Phase 3B anchor coefficient inference differs for {actual_record[0]}"
+            ) from error
     numeric_fields = (
         "price_coefficient",
         "delivery_coefficient",
@@ -1042,6 +1202,24 @@ def build_stability_row(
     calibration_intercept = evaluated.calibration_in_the_large
     calibration_slope = evaluated.calibration_slope
     warning_text = " | ".join(evaluated.warnings)
+    audit = {
+        "source_rows": len(cohort.assigned),
+        "retained_rows": len(cohort.assigned),
+        "excluded_rows": 0,
+        "excluded_price_feature_rows": 0,
+        "excluded_delivery_feature_rows": 0,
+        "excluded_outcome_rows": 0,
+        "excluded_train_rows": 0,
+        "excluded_train_positives": 0,
+        "excluded_train_negatives": 0,
+        "excluded_purged_rows": 0,
+        "excluded_purged_positives": 0,
+        "excluded_purged_negatives": 0,
+        "excluded_holdout_rows": 0,
+        "excluded_holdout_positives": 0,
+        "excluded_holdout_negatives": 0,
+        **cohort.exclusion_audit,
+    }
     row = {
         "dimension": specification.dimension,
         "specification_id": specification.specification_id,
@@ -1063,6 +1241,7 @@ def build_stability_row(
         "train_returning_positives": train_returning[1],
         "holdout_returning_rows": holdout_returning[0],
         "holdout_returning_positives": holdout_returning[1],
+        **audit,
         "price_coefficient": price_fields[0],
         "price_clustered_se": price_fields[1],
         "price_ci_lower": price_fields[2],
@@ -1208,6 +1387,12 @@ def render_phase3c_report(result: Phase3CRobustnessResult) -> str:
         "specification_id",
         "cohort_type",
         "is_anchor",
+        "source_rows",
+        "retained_rows",
+        "excluded_rows",
+        "excluded_price_feature_rows",
+        "excluded_delivery_feature_rows",
+        "excluded_outcome_rows",
         "train_rows",
         "train_positives",
         "holdout_rows",
@@ -1410,7 +1595,9 @@ def _snapshot_from_evaluated(
     return Phase3BAnchorSnapshot(
         row_ids=_row_identity(cohort.train),
         coefficient_terms=tuple(evaluated.fit.coefficients),
-        output_schema=APPROVED_OUTPUT_COLUMNS,
+        output_schema=tuple(
+            build_stability_row(evaluated, cohort, specification)
+        ),
         fit_succeeded=True,
         converged=evaluated.fit.converged,
         warnings=evaluated.warnings,
@@ -1425,6 +1612,10 @@ def _snapshot_from_evaluated(
         calibration_difference=metrics.calibration_difference,
         calibration_intercept=float(calibration_intercept.intercept),
         calibration_slope=float(calibration_slope.slope),
+        coefficient_records=tuple(
+            _coefficient_record(coefficient)
+            for coefficient in evaluated.fit.coefficients.values()
+        ),
     )
 
 
@@ -1477,6 +1668,10 @@ def _snapshot_from_phase3b(
         calibration_difference=metrics.calibration_difference,
         calibration_intercept=calibration_intercept.intercept,
         calibration_slope=calibration_slope.slope,
+        coefficient_records=tuple(
+            _coefficient_record(coefficient)
+            for coefficient in model.coefficients.values()
+        ),
     )
 
 
