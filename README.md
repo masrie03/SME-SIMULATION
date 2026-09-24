@@ -12,6 +12,8 @@ The project is **not a Malaysian sales prediction system**. A later phase will u
 
 **Phase 3C — Pre-specified robustness and coefficient-stability analysis implemented.** M1 remains the frozen Phase 3B anchor. Price representation, delivery representation, outcome horizon, and chronological cutoff are varied one at a time; no alternative is automatically selected. No full-data refit or simulator parameter has been produced.
 
+Phase 3B — Temporal logistic proxy calibration implemented. M1 is the primary behavioural model, while M2 is an extended history-state specification retained as sensitivity evidence. The final full-data refit has not been performed.
+
 ## Repository structure
 
 ```text
