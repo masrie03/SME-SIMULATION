@@ -515,6 +515,28 @@ def _require_refit(
         )
 
 
+def _require_parameter_identity(
+    parameter: ParameterPolicy,
+    *,
+    conceptual_role: str,
+    simulator_role: str,
+) -> None:
+    for field, actual, expected in (
+        ("conceptual_role", parameter.conceptual_role, conceptual_role),
+        ("simulator_role", parameter.simulator_role, simulator_role),
+        (
+            "researcher_decision_required",
+            parameter.researcher_decision_required,
+            True,
+        ),
+    ):
+        if actual != expected or type(actual) is not type(expected):
+            raise ConfigError(
+                f"Configuration field 'parameters.{parameter.name}.{field}' "
+                f"must equal {expected!r}."
+            )
+
+
 def validate_policy_semantics(policy: BehaviouralParameterPolicy) -> None:
     """Enforce the frozen researcher decisions without inferring any status."""
 
@@ -553,6 +575,27 @@ def validate_policy_semantics(policy: BehaviouralParameterPolicy) -> None:
     price = policy.parameters["price_behavioural_effect"]
     delivery = policy.parameters["delivery_behavioural_effect"]
     history = policy.parameters["history_state_behavioural_effect"]
+
+    _require_parameter_identity(
+        baseline,
+        conceptual_role="empirical_proxy_baseline_probability",
+        simulator_role="baseline_anchor_pending_mapping",
+    )
+    _require_parameter_identity(
+        price,
+        conceptual_role="price_change_to_purchase_utility",
+        simulator_role="configured_assumption_pending_later_design",
+    )
+    _require_parameter_identity(
+        delivery,
+        conceptual_role="signed_days_relative_to_promise",
+        simulator_role="bounded_proxy_pending_refit_and_range_approval",
+    )
+    _require_parameter_identity(
+        history,
+        conceptual_role="first_purchase_vs_returning_utility_shift",
+        simulator_role="none",
+    )
 
     _require_status(baseline, EvidenceStatus.PROXY_CALIBRATED)
     _require_metadata(baseline, "population_scope", "population_wide")
@@ -744,14 +787,18 @@ def validate_evidence_bundle(bundle: Phase3DEvidenceBundle) -> None:
     )
     if len(metric_ids) != len(set(metric_ids)):
         raise ValueError("Phase 3B metrics contain duplicate model/split identities")
-    required_metrics = {
+    expected_metrics = [
         ("M0", "train"),
         ("M0", "holdout"),
         ("M1", "train"),
         ("M1", "holdout"),
-    }
-    if not required_metrics.issubset(set(metric_ids)):
-        raise ValueError("Phase 3B metrics must contain M0/M1 train and holdout rows")
+        ("M2", "train"),
+        ("M2", "holdout"),
+    ]
+    if metric_ids != expected_metrics:
+        raise ValueError(
+            "Phase 3B metrics must contain exactly M0/M1/M2 train and holdout rows"
+        )
 
     _validate_robustness_table(
         bundle.phase3c_price,
@@ -1127,7 +1174,15 @@ def render_phase3d_report(result: Phase3DPolicyResult) -> str:
         "",
         "## 14. Proposal alignment and unresolved researcher choices",
         "",
-        "The exploratory decision-support boundary remains intact. Later work must define the baseline opportunity/time mapping, separately justify price-sensitivity assumptions, approve the numerical signed-days delivery sweep, and independently justify any sampling distribution or expert directional constraint.",
+        "The exploratory decision-support boundary remains intact. The empirical programme required these transparent refinements:",
+        "",
+        "- Classic RFM and segment interactions proposed earlier were not adopted after the Phase 2B feasibility assessment; binary history state remains structural.",
+        "- The proposal anticipated mapping a relative-price coefficient into utility. Phase 3C does not support a defensible negative Olist price sensitivity, so the price behavioural effect becomes scenario-controlled rather than sign-corrected.",
+        "- The proposal anticipated positive-delay or late-only delivery. The frozen primary empirical feature is signed delivery difference; Phase 3D retains it as an uncertainty-bounded proxy because it preserves both direction and severity.",
+        "- The proposal contemplated covariance-based coefficient sampling when stable. Current evidence does not justify treating a joint coefficient covariance as a transferable simulator distribution; hybrid sweeps are preferred pending later approval.",
+        "- The proposal mentioned penalized estimation if instability remained. The approved evidence uses ordinary unpenalized MLE with surfaced failure states and no estimator fallback; Phase 3D does not reopen that methodology.",
+        "",
+        "Later work must define the baseline opportunity/time mapping, separately justify price-sensitivity assumptions, approve the numerical signed-days delivery sweep, and independently justify any sampling distribution or expert directional constraint.",
         "",
         "## 15. Explicitly deferred numerical decisions",
         "",
@@ -1176,8 +1231,11 @@ def validate_phase3d_output_path(
     """Prevent the generated report from overwriting frozen evidence."""
 
     report = Path(report_path).resolve()
-    protected = {Path(path).resolve() for path in protected_paths.values()}
-    if report in protected:
+    protected = tuple(Path(path).resolve() for path in protected_paths.values())
+    aliases_existing_file = report.exists() and any(
+        report.samefile(path) for path in protected if path.exists()
+    )
+    if report in protected or aliases_existing_file:
         raise ValueError(f"Phase 3D report aliases protected evidence: {report}")
 
 
@@ -1193,14 +1251,31 @@ def run_phase3d_policy(
     protected = resolve_protected_evidence_paths(policy, repository_root)
     validate_phase3d_output_path(report_path, protected)
     before = hash_protected_evidence(protected)
-    result: Phase3DPolicyResult | None = None
+    final: Phase3DPolicyResult | None = None
     caught: BaseException | None = None
     try:
         evidence = load_phase3d_evidence(policy, repository_root)
         result = build_phase3d_result(policy, evidence)
+        current = hash_protected_evidence(protected)
+        changed_before_render = [
+            name for name in before if before[name] != current[name]
+        ]
+        if changed_before_render:
+            raise RuntimeError(
+                "Protected evidence changed during Phase 3D: "
+                + ", ".join(changed_before_render)
+            )
+        final = replace(
+            result,
+            protected_hashes_before=MappingProxyType(before),
+            protected_hashes_after=MappingProxyType(current),
+            input_integrity=MappingProxyType(
+                {name: before[name] == current[name] for name in before}
+            ),
+        )
         report = Path(report_path)
         report.parent.mkdir(parents=True, exist_ok=True)
-        report.write_text(render_phase3d_report(result), encoding="utf-8")
+        report.write_text(render_phase3d_report(final), encoding="utf-8")
     except BaseException as error:
         caught = error
     finally:
@@ -1212,18 +1287,9 @@ def run_phase3d_policy(
         ) from caught
     if caught is not None:
         raise caught
-    if result is None:
+    if final is None:
         raise AssertionError("Phase 3D policy run did not produce a result")
-    final = replace(
-        result,
-        protected_hashes_before=MappingProxyType(before),
-        protected_hashes_after=MappingProxyType(after),
-        input_integrity=MappingProxyType(
-            {name: before[name] == after[name] for name in before}
-        ),
-    )
-    Path(report_path).write_text(render_phase3d_report(final), encoding="utf-8")
-    return final
+    return replace(final, protected_hashes_after=MappingProxyType(after))
 
 
 def main(argv: list[str] | None = None) -> int:

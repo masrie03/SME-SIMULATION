@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from dataclasses import replace
+import os
 from pathlib import Path
 
 import pandas as pd
@@ -262,6 +263,36 @@ def test_policy_rejects_changed_frozen_decision(
 
 
 @pytest.mark.parametrize(
+    ("parameter", "field", "invalid"),
+    [
+        ("baseline_propensity", "conceptual_role", "state_specific_baseline"),
+        ("price_behavioural_effect", "simulator_role", "calibrated_price_utility"),
+        ("delivery_behavioural_effect", "simulator_role", "fixed_delivery_utility"),
+        (
+            "history_state_behavioural_effect",
+            "simulator_role",
+            "calibrated_history_utility",
+        ),
+        ("baseline_propensity", "researcher_decision_required", False),
+        ("price_behavioural_effect", "researcher_decision_required", False),
+        ("delivery_behavioural_effect", "researcher_decision_required", False),
+        (
+            "history_state_behavioural_effect",
+            "researcher_decision_required",
+            False,
+        ),
+    ],
+)
+def test_policy_rejects_contradictory_roles_and_resolved_decision_flags(
+    parameter: str, field: str, invalid: object
+) -> None:
+    values = policy_mapping()
+    values["parameters"][parameter][field] = invalid
+    with pytest.raises(ConfigError, match=field):
+        BehaviouralParameterPolicy.from_mapping(values)
+
+
+@pytest.mark.parametrize(
     "forbidden_key",
     [
         "coefficient",
@@ -386,6 +417,8 @@ def write_synthetic_policy_and_evidence(
             ("M0", "holdout"),
             ("M1", "train"),
             ("M1", "holdout"),
+            ("M2", "train"),
+            ("M2", "holdout"),
         ],
         columns=["model", "split"],
     ).assign(
@@ -454,6 +487,39 @@ def test_load_evidence_rejects_duplicate_specification_rows(tmp_path: Path) -> N
         paths["phase3c_price"], index=False
     )
     with pytest.raises(ValueError, match="duplicate"):
+        load_phase3d_evidence(policy, tmp_path)
+
+
+@pytest.mark.parametrize("mutation", ["unexpected", "missing_m2"])
+def test_load_evidence_requires_exact_phase3b_metric_identities(
+    tmp_path: Path, mutation: str
+) -> None:
+    policy, paths = write_synthetic_policy_and_evidence(tmp_path)
+    metrics = pd.read_csv(paths["phase3b_metrics"])
+    if mutation == "unexpected":
+        metrics = pd.concat(
+            [
+                metrics,
+                pd.DataFrame(
+                    [
+                        {
+                            "model": "UNEXPECTED",
+                            "split": "train",
+                            "n": 100,
+                            "positives": 5,
+                            "positive_rate": 0.05,
+                            "roc_auc": 0.5,
+                            "average_precision": 0.05,
+                        }
+                    ]
+                ),
+            ],
+            ignore_index=True,
+        )
+    else:
+        metrics = metrics.loc[metrics["model"] != "M2"]
+    metrics.to_csv(paths["phase3b_metrics"], index=False)
+    with pytest.raises(ValueError, match="exactly M0/M1/M2 train and holdout"):
         load_phase3d_evidence(policy, tmp_path)
 
 
@@ -562,6 +628,20 @@ def test_report_states_all_methodological_boundaries(tmp_path: Path) -> None:
     assert all(text in report for text in required)
 
 
+def test_report_records_all_required_proposal_method_adjustments(tmp_path: Path) -> None:
+    policy, _ = write_synthetic_policy_and_evidence(tmp_path)
+    evidence = load_phase3d_evidence(policy, tmp_path)
+    report = render_phase3d_report(build_phase3d_result(policy, evidence))
+    required_adjustments = [
+        "Classic RFM and segment interactions",
+        "price behavioural effect becomes scenario-controlled",
+        "positive-delay or late-only delivery",
+        "covariance-based coefficient sampling",
+        "penalized estimation",
+    ]
+    assert all(text in report for text in required_adjustments)
+
+
 def test_runner_rejects_report_path_that_aliases_protected_input(
     tmp_path: Path,
 ) -> None:
@@ -571,6 +651,18 @@ def test_runner_rejects_report_path_that_aliases_protected_input(
             policy_path=policy_path,
             repository_root=tmp_path,
             report_path=paths["phase3c_report"],
+        )
+
+
+def test_runner_rejects_hard_link_alias_of_protected_input(tmp_path: Path) -> None:
+    policy_path, paths = write_synthetic_runner_inputs(tmp_path)
+    report_alias = tmp_path / "phase3d-hard-link.md"
+    os.link(paths["phase3c_report"], report_alias)
+    with pytest.raises(ValueError, match="aliases protected evidence"):
+        run_phase3d_policy(
+            policy_path=policy_path,
+            repository_root=tmp_path,
+            report_path=report_alias,
         )
 
 
@@ -585,6 +677,29 @@ def test_runner_detects_mid_run_protected_evidence_mutation(
         return original(result)
 
     monkeypatch.setattr(policy_module, "render_phase3d_report", mutate_then_render)
+    with pytest.raises(RuntimeError, match="changed during Phase 3D"):
+        run_phase3d_policy(
+            policy_path=policy_path,
+            repository_root=tmp_path,
+            report_path=tmp_path / "phase3d.md",
+        )
+
+
+def test_runner_detects_mutation_during_final_report_render(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    policy_path, paths = write_synthetic_runner_inputs(tmp_path)
+    original = policy_module.render_phase3d_report
+
+    def mutate_during_integrity_render(result):
+        if result.input_integrity:
+            paths["phase3c_price"].write_text("mutated", encoding="utf-8")
+            raise ValueError("final rendering failed")
+        return original(result)
+
+    monkeypatch.setattr(
+        policy_module, "render_phase3d_report", mutate_during_integrity_render
+    )
     with pytest.raises(RuntimeError, match="changed during Phase 3D"):
         run_phase3d_policy(
             policy_path=policy_path,
