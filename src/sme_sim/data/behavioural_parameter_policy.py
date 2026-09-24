@@ -146,6 +146,25 @@ EXTERNAL_DIRECTIONAL_FIELDS = {
 
 STRUCTURAL_STATE_FIELDS = {"enabled", "values", "behavioural_coefficient_enabled"}
 
+EVIDENCE_MATRIX_COLUMNS = (
+    "parameter",
+    "conceptual_role",
+    "candidate_status",
+    "conceptual_alignment",
+    "directional_consistency",
+    "representation_robustness",
+    "temporal_robustness",
+    "horizon_robustness",
+    "event_support",
+    "uncertainty_summary",
+    "holdout_stability",
+    "transferability_limit",
+    "full_data_refit_policy",
+    "simulator_role",
+    "reasoning",
+    "researcher_decision_required",
+)
+
 
 def _as_mapping(value: object, context: str) -> Mapping[str, Any]:
     if not isinstance(value, Mapping):
@@ -806,3 +825,108 @@ def load_phase3d_evidence(
     )
     validate_evidence_bundle(bundle)
     return bundle
+
+
+def _records(
+    frame: pd.DataFrame, columns: tuple[str, ...]
+) -> tuple[Mapping[str, object], ...]:
+    selected = frame.loc[:, [column for column in columns if column in frame.columns]]
+    return tuple(MappingProxyType(record) for record in selected.to_dict(orient="records"))
+
+
+def summarize_frozen_evidence(
+    evidence: Phase3DEvidenceBundle,
+) -> Mapping[str, object]:
+    """Return descriptive frozen evidence without an evidence-status decision."""
+
+    metric_columns = (
+        "model",
+        "split",
+        "n",
+        "positives",
+        "positive_rate",
+        "roc_auc",
+        "average_precision",
+    )
+    coefficient_columns = (
+        "model",
+        "term",
+        "coefficient",
+        "clustered_se",
+        "ci_lower",
+        "ci_upper",
+    )
+    robustness_columns = (
+        "specification_id",
+        "cohort_type",
+        "train_rows",
+        "train_positives",
+        "holdout_rows",
+        "holdout_positives",
+        "price_coefficient",
+        "price_clustered_se",
+        "price_ci_lower",
+        "price_ci_upper",
+        "delivery_coefficient",
+        "delivery_clustered_se",
+        "delivery_ci_lower",
+        "delivery_ci_upper",
+        "holdout_roc_auc",
+        "holdout_average_precision",
+        "fit_succeeded",
+        "converged",
+    )
+    return MappingProxyType(
+        {
+            "phase3b_coefficients": _records(
+                evidence.phase3b_coefficients, coefficient_columns
+            ),
+            "phase3b_metrics": _records(evidence.phase3b_metrics, metric_columns),
+            "phase3c_price": _records(evidence.phase3c_price, robustness_columns),
+            "phase3c_delivery": _records(
+                evidence.phase3c_delivery, robustness_columns
+            ),
+            "phase3c_horizon": _records(evidence.phase3c_horizon, robustness_columns),
+            "phase3c_temporal": _records(
+                evidence.phase3c_temporal, robustness_columns
+            ),
+        }
+    )
+
+
+def build_evidence_matrix(
+    policy: BehaviouralParameterPolicy,
+    evidence: Phase3DEvidenceBundle,
+) -> pd.DataFrame:
+    """Build the fixed researcher-authored matrix; empirical metrics cannot classify."""
+
+    # Validate that the frozen evidence supplied to the presentation layer is complete.
+    # The rows below intentionally copy classifications only from the policy.
+    validate_evidence_bundle(evidence)
+    rows: list[dict[str, object]] = []
+    for name in PARAMETER_NAMES:
+        parameter = policy.parameters[name]
+        assessment = parameter.evidence_assessment
+        rows.append(
+            {
+                "parameter": name,
+                "conceptual_role": parameter.conceptual_role,
+                "candidate_status": parameter.evidence_status.value,
+                "conceptual_alignment": assessment["conceptual_alignment"],
+                "directional_consistency": assessment["directional_consistency"],
+                "representation_robustness": assessment[
+                    "representation_robustness"
+                ],
+                "temporal_robustness": assessment["temporal_robustness"],
+                "horizon_robustness": assessment["horizon_robustness"],
+                "event_support": assessment["event_support"],
+                "uncertainty_summary": assessment["uncertainty_summary"],
+                "holdout_stability": assessment["holdout_stability"],
+                "transferability_limit": parameter.transferability_limit,
+                "full_data_refit_policy": parameter.full_data_refit_policy,
+                "simulator_role": parameter.simulator_role,
+                "reasoning": parameter.reasoning,
+                "researcher_decision_required": parameter.researcher_decision_required,
+            }
+        )
+    return pd.DataFrame(rows, columns=EVIDENCE_MATRIX_COLUMNS)

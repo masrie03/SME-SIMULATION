@@ -1,6 +1,7 @@
 """Deterministic tests for the Phase 3D behavioural-parameter policy."""
 
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 
 import pandas as pd
@@ -10,7 +11,9 @@ from sme_sim.config import ConfigError
 from sme_sim.data.behavioural_parameter_policy import (
     ALLOWED_EVIDENCE_STATUSES,
     BehaviouralParameterPolicy,
+    EVIDENCE_MATRIX_COLUMNS,
     EvidenceStatus,
+    build_evidence_matrix,
     find_forbidden_policy_paths,
     load_phase3d_evidence,
 )
@@ -440,3 +443,78 @@ def test_evidence_bundle_preserves_source_provenance(tmp_path: Path) -> None:
     assert bundle.source_paths["phase3c_price"] == paths["phase3c_price"].resolve()
     assert bundle.phase3c_price["specification_id"].tolist() == ["A0", "A1", "A2"]
     assert bundle.phase3c_delivery["specification_id"].tolist() == ["B0", "B1", "B2"]
+
+
+EXPECTED_MATRIX_COLUMNS = (
+    "parameter",
+    "conceptual_role",
+    "candidate_status",
+    "conceptual_alignment",
+    "directional_consistency",
+    "representation_robustness",
+    "temporal_robustness",
+    "horizon_robustness",
+    "event_support",
+    "uncertainty_summary",
+    "holdout_stability",
+    "transferability_limit",
+    "full_data_refit_policy",
+    "simulator_role",
+    "reasoning",
+    "researcher_decision_required",
+)
+
+
+def test_evidence_matrix_schema_and_rows_are_exact(tmp_path: Path) -> None:
+    policy, _ = write_synthetic_policy_and_evidence(tmp_path)
+    evidence = load_phase3d_evidence(policy, tmp_path)
+    matrix = build_evidence_matrix(policy, evidence)
+    assert tuple(matrix.columns) == EXPECTED_MATRIX_COLUMNS
+    assert tuple(EVIDENCE_MATRIX_COLUMNS) == EXPECTED_MATRIX_COLUMNS
+    assert matrix["parameter"].tolist() == [
+        "baseline_propensity",
+        "price_behavioural_effect",
+        "delivery_behavioural_effect",
+        "history_state_behavioural_effect",
+    ]
+    assert matrix["candidate_status"].tolist() == [
+        "PROXY_CALIBRATED",
+        "SCENARIO_CONTROLLED",
+        "UNCERTAINTY_BOUNDED_PROXY",
+        "EXCLUDED_BEHAVIOURAL_EFFECT",
+    ]
+
+
+def test_metric_mutation_cannot_change_researcher_authored_statuses(
+    tmp_path: Path,
+) -> None:
+    policy, _ = write_synthetic_policy_and_evidence(tmp_path)
+    evidence = load_phase3d_evidence(policy, tmp_path)
+    first = build_evidence_matrix(policy, evidence)
+    changed = replace(
+        evidence,
+        phase3c_price=evidence.phase3c_price.assign(
+            price_coefficient=lambda frame: -frame["price_coefficient"],
+            holdout_roc_auc=0.99,
+        ),
+    )
+    second = build_evidence_matrix(policy, changed)
+    pd.testing.assert_series_equal(
+        first["candidate_status"], second["candidate_status"]
+    )
+    pd.testing.assert_series_equal(first["simulator_role"], second["simulator_role"])
+
+
+def test_matrix_has_no_selection_or_numeric_parameter_fields(tmp_path: Path) -> None:
+    policy, _ = write_synthetic_policy_and_evidence(tmp_path)
+    evidence = load_phase3d_evidence(policy, tmp_path)
+    matrix = build_evidence_matrix(policy, evidence)
+    forbidden = {
+        "score",
+        "rank",
+        "winner",
+        "coefficient",
+        "beta",
+        "recommended_model",
+    }
+    assert forbidden.isdisjoint(matrix.columns)
