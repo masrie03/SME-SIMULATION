@@ -10,7 +10,7 @@ The project is **not a Malaysian sales prediction system**. A later phase will u
 
 ## Current status
 
-**Phase 3B — Temporal logistic proxy calibration implemented.** M1 is the primary behavioural model using historical-category log-relative price and signed delivery difference. M2 is an extended history-state specification evaluated cautiously because returning-state positive events are sparse. Both use the frozen chronological train/holdout design, coefficients remain associative proxy parameters, and the final full-data refit has not been performed.
+**Phase 3C — Pre-specified robustness and coefficient-stability analysis implemented.** M1 remains the frozen Phase 3B anchor. Price representation, delivery representation, outcome horizon, and chronological cutoff are varied one at a time; no alternative is automatically selected. No full-data refit or simulator parameter has been produced.
 
 ## Repository structure
 
@@ -138,3 +138,11 @@ python -m sme_sim.data.logistic_calibration
 ```
 
 This reads the frozen Phase 3A calibration artifact without rebuilding it. Ordinary maximum-likelihood M0, M1, and M2 logistic models are fitted only on `train` rows, with customer-clustered inference; `holdout` rows are used only for prediction and evaluation, and `purged` rows remain descriptive. The run writes Git-ignored coefficient, metric, calibration-table, and Markdown audit outputs. No class balancing, random split, threshold tuning, automatic model replacement, prediction recalibration, or final full-data refit is performed.
+
+## Run the Phase 3C robustness analysis
+
+```bash
+python -m sme_sim.data.calibration_robustness
+```
+
+This hash-protects the Phase 3A/3B evidence, reproduces the frozen M1 anchor, and runs only the approved one-at-a-time A0/A1/A2, B0/B1/B2, native/common C90/C180/C270, and T10/T15/T20/T25 comparisons. It writes four Git-ignored comparison tables and one Markdown report. Ordinary unpenalized MLE, customer-clustered inference, train-only fitting, and holdout-only evaluation remain unchanged. Failed pre-specified fits are retained with diagnostics; there is no specification search, ranking, class balancing, estimator fallback, full-data refit, or simulator-parameter selection.

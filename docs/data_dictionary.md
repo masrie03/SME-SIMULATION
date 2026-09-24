@@ -172,3 +172,24 @@ The Phase 3A artifact contains only complete cases for the frozen primary outcom
 | Temporal validation | `temporal_split` | Exactly `train`, `purged`, or `holdout`. Holdout begins at the timestamp starting the latest 20% of complete cases; train labels must finish their 180-day window by that boundary. |
 
 The artifact also retains identity, `prior_episode_count`, primary observability/follow-up fields, and the 90-/270-day outcome and follow-up sensitivity fields from earlier phases. The `purged` rows remain in the artifact for auditability but must enter neither primary training nor holdout evaluation.
+
+## Phase 3C generated robustness outputs
+
+These are generated analytical comparison tables, not production calibration-dataset fields. The Git-ignored files are `phase3c_price_robustness.csv`, `phase3c_delivery_robustness.csv`, `phase3c_horizon_robustness.csv`, and `phase3c_temporal_robustness.csv` under `outputs/calibration/`.
+
+All four tables use the same schema:
+
+| Field group | Fields | Definition |
+| --- | --- | --- |
+| Specification | `dimension`, `specification_id`, `is_anchor`, `cohort_type` | Approved one-at-a-time dimension, pre-specified identifier, frozen-reference marker, and native/common/frozen cohort semantics. `is_anchor` is the only anchor marker. |
+| Outcome/design | `outcome`, `outcome_horizon_days`, `price_feature`, `delivery_feature`, `holdout_fraction`, `holdout_start_timestamp` | Actual outcome and predictor names plus timestamp-consistent chronological design used by the row. |
+| Population | `train_rows`, `train_positives`, `purged_rows`, `purged_positives`, `holdout_rows`, `holdout_positives` | Row and event support. Purged rows remain descriptive only. |
+| History-state support | `train_returning_rows`, `train_returning_positives`, `holdout_returning_rows`, `holdout_returning_positives` | Returning-state support retained because the frozen extended predictor has sparse events. |
+| Price inference | `price_coefficient`, `price_clustered_se`, `price_ci_lower`, `price_ci_upper`, `price_odds_ratio` | Ordinary-MLE price estimate and customer-clustered inference on the feature's natural scale. Absolute-log and category-relative-log constructs are not treated as directly interchangeable. |
+| Delivery inference | `delivery_coefficient`, `delivery_clustered_se`, `delivery_ci_lower`, `delivery_ci_upper`, `delivery_odds_ratio` | Ordinary-MLE delivery estimate and clustered inference. For signed delivery difference, negative = early, zero = on time, and positive = late; binary late represents late versus non-late, while late-only days use an asymmetric severity scale. |
+| Holdout metrics | `holdout_roc_auc`, `holdout_average_precision`, `holdout_brier_score`, `holdout_log_loss`, `holdout_positive_rate`, `holdout_mean_predicted_probability` | Untouched temporal-holdout diagnostics. `holdout_average_precision` is Average Precision (AP), not literal trapezoidal PR-AUC. |
+| Calibration | `calibration_difference`, `calibration_intercept`, `calibration_intercept_succeeded`, `calibration_slope`, `calibration_slope_succeeded` | `calibration_difference` is mean predicted probability minus observed positive rate. `calibration_intercept` is offset-based calibration-in-the-large with slope fixed at one; `calibration_slope` is from the separate joint diagnostic regression. Neither recalibrates predictions. |
+| Fit state | `fit_succeeded`, `converged`, `warning_count`, `warnings` | Estimation state and all surfaced numerical/failure diagnostics. A failed pre-specified fit remains a row with unavailable estimates. |
+| Descriptive stability | `same_price_sign_as_anchor`, `same_delivery_sign_as_anchor`, `price_confidence_interval_includes_zero`, `delivery_confidence_interval_includes_zero` | Non-ranking descriptors relative to frozen M1. Coefficients with incompatible units are not averaged or compared as though magnitudes were commensurate. |
+
+Positive `calibration_difference` means the mean predicted probability exceeds observed prevalence. The associated Markdown report is `outputs/reports/olist_phase3c_robustness_analysis.md`. No generated Phase 3C table is a final simulator-coefficient artifact.

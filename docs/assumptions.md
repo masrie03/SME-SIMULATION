@@ -76,3 +76,15 @@ Customers may contribute multiple eligible episode-level observations. Later reg
 - M2 contains only nine returning-state positive outcomes in training. Its history-state coefficient is treated as potentially unstable and is not promoted to a primary simulator parameter in Phase 3B.
 - The Phase 3A calibration dataset and design configuration remain read-only and are hash-verified around the real Phase 3B run.
 - No final full-data coefficient refit, final simulator model, causal interpretation, or Phase 3C functionality is introduced.
+
+## Phase 3C pre-specified robustness analysis
+
+- Frozen Phase 3B M1 remains the anchor. Phase 3C changes price representation, delivery representation, outcome horizon, or chronological holdout fraction one at a time; it does not run a Cartesian-product specification search or automatically select an alternative.
+- The A0 historical-category feature is reconstructed from the complete historical item stream before any 90-, 180-, or 270-day observability filter. It retains the strictly-prior episode-start rule, category median, five-prior-observation minimum, and episode median aggregation.
+- Native horizon cohorts use their own tested follow-up fields, horizon-specific complete cases, timestamp-only 20% cutoff, and matching label-availability purge. The common cohort requires 270-day observability, uses one shared cutoff and conservative 270-day purge, and reuses identical rows for all three outcomes.
+- T10/T15/T20/T25 are in-memory diagnostics only. Timestamp ties remain together, cutoff derivation does not read outcomes, the 180-day purge remains enforced, and the persisted Phase 3A `temporal_split` is not overwritten.
+- Every sensitivity uses ordinary unpenalized statsmodels MLE on natural scales with customer-clustered robust inference. There is no class balancing, fallback estimator, standardization, random split, threshold optimization, recalibration, interaction search, or full-data refit.
+- `average_precision_score` is reported as Average Precision (AP), not literal trapezoidal PR-AUC. Log loss clips probabilities at `1e-15`; calibration logits clip at `1e-12`.
+- Calibration difference is mean predicted probability minus observed positive rate. The calibration-in-the-large intercept uses the prediction logit as an offset with slope fixed at one; the separate joint regression supplies the descriptive calibration slope. Neither regression alters predictions.
+- Phase 3B anchor row identities, coefficient terms, fit/convergence/warning semantics, and diagnostic-success states must reproduce exactly. Numerical values use fixed `rtol=1e-9` and `atol=1e-12` tolerances, which are never relaxed automatically.
+- Coefficients remain associative proxy-calibration evidence from Brazilian Olist data. Phase 3C does not establish Malaysian behavioural coefficients or choose a simulator parameter.

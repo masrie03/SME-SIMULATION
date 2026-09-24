@@ -741,3 +741,21 @@ def test_runner_rejects_output_path_aliasing_protected_input(
 def test_hash_protected_paths_rejects_missing_input(tmp_path: object) -> None:
     with pytest.raises(FileNotFoundError):
         hash_protected_paths({"missing": tmp_path / "missing.csv"})
+
+
+def test_phase3c_documentation_records_verified_boundaries() -> None:
+    readme = open("README.md", encoding="utf-8").read()
+    assumptions = open("docs/assumptions.md", encoding="utf-8").read()
+    dictionary = open("docs/data_dictionary.md", encoding="utf-8").read()
+    combined = readme + assumptions + dictionary
+
+    assert "Phase 3C" in readme
+    assert "one-at-a-time" in readme
+    assert "Average Precision (AP)" in assumptions
+    assert "1e-15" in assumptions
+    assert "1e-12" in assumptions
+    assert "phase3c_price_robustness.csv" in dictionary
+    assert "negative = early" in dictionary
+    assert "mean predicted probability minus observed positive rate" in dictionary
+    for forbidden in ("selected_model", "winner", "recommended_model"):
+        assert forbidden not in combined
