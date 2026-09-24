@@ -10,6 +10,8 @@ The project is **not a Malaysian sales prediction system**. A later phase will u
 
 ## Current status
 
+**Phase 3D — Behavioural parameter evidence classification and uncertainty policy implemented.** The policy is researcher-authored rather than inferred from metrics. The population-wide Olist-proxy baseline remains `NOT_YET_SIMULATOR_READY`; price sensitivity is `SCENARIO_CONTROLLED`; signed-day delivery is `UNCERTAINTY_BOUNDED_PROXY`; and history state remains structural while its behavioural coefficient is excluded. No fitted simulator coefficient, full-data refit, parameter distribution, or simulator has been produced.
+
 **Phase 3C — Pre-specified robustness and coefficient-stability analysis implemented.** M1 remains the frozen Phase 3B anchor. Price representation, delivery representation, outcome horizon, and chronological cutoff are varied one at a time; no alternative is automatically selected. No full-data refit or simulator parameter has been produced.
 
 Phase 3B — Temporal logistic proxy calibration implemented. M1 is the primary behavioural model, while M2 is an extended history-state specification retained as sensitivity evidence. The final full-data refit has not been performed.
@@ -148,3 +150,11 @@ python -m sme_sim.data.calibration_robustness
 ```
 
 This hash-protects the Phase 3A/3B evidence, reproduces the frozen M1 anchor, and runs only the approved one-at-a-time A0/A1/A2, B0/B1/B2, native/common C90/C180/C270, and T10/T15/T20/T25 comparisons. It writes four Git-ignored comparison tables and one Markdown report. Ordinary unpenalized MLE, customer-clustered inference, train-only fitting, and holdout-only evaluation remain unchanged. Failed pre-specified fits are retained with diagnostics; there is no specification search, ranking, class balancing, estimator fallback, full-data refit, or simulator-parameter selection.
+
+## Generate the Phase 3D parameter-evidence policy report
+
+```bash
+python -m sme_sim.data.behavioural_parameter_policy
+```
+
+This validates the version-controlled researcher policy in `configs/behavioural_parameter_policy.yaml`, reads Phase 3B/3C evidence without refitting it, hash-verifies the protected evidence before and after report generation, and writes the Git-ignored `outputs/reports/olist_phase3d_parameter_evidence.md`. It does not infer statuses from metrics, convert the 180-day baseline to a simulator time step, create numerical behavioural coefficients or uncertainty distributions, or implement simulation functionality.

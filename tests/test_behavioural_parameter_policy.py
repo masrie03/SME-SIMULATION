@@ -607,3 +607,17 @@ def test_runner_does_not_call_any_model_fitter(
         report_path=tmp_path / "phase3d.md",
     )
     assert all(result.input_integrity.values())
+
+
+def test_repository_documentation_records_verified_phase3d_policy() -> None:
+    readme = Path("README.md").read_text(encoding="utf-8")
+    assumptions = Path("docs/assumptions.md").read_text(encoding="utf-8")
+    assert (
+        "Phase 3D — Behavioural parameter evidence classification and uncertainty "
+        "policy implemented"
+    ) in readme
+    assert "population-wide" in assumptions
+    assert "NOT_YET_SIMULATOR_READY" in assumptions
+    assert "SCENARIO_CONTROLLED" in assumptions
+    assert "UNCERTAINTY_BOUNDED_PROXY" in assumptions
+    assert "No fitted simulator coefficient" in assumptions
