@@ -1,0 +1,135 @@
+policy_version: 1
+
+evidence_boundary:
+  empirical_context: brazilian_olist_proxy
+  target_context: malaysian_ecommerce_sme_exploratory_decision_support
+  causal_claims: prohibited
+  malaysian_parameter_claims: prohibited
+
+uncertainty_policy:
+  method: hybrid_researcher_declared_range
+  representation: scenario_sweep_range
+  coefficient_sampling_enabled: false
+  incompatible_scale_pooling: prohibited
+  extrema_are_probability_distribution: false
+  transferability_uncertainty: narrative_only
+
+evidence_sources:
+  phase3b_coefficients: outputs/calibration/phase3b_coefficients.csv
+  phase3b_metrics: outputs/calibration/phase3b_metrics.csv
+  phase3b_report: outputs/reports/olist_phase3b_logistic_calibration.md
+  phase3c_price: outputs/calibration/phase3c_price_robustness.csv
+  phase3c_delivery: outputs/calibration/phase3c_delivery_robustness.csv
+  phase3c_horizon: outputs/calibration/phase3c_horizon_robustness.csv
+  phase3c_temporal: outputs/calibration/phase3c_temporal_robustness.csv
+  phase3c_report: outputs/reports/olist_phase3c_robustness_analysis.md
+  phase3c_design: docs/superpowers/specs/2026-09-23-phase3c-robustness-coefficient-stability-design.md
+  proposal: ../Concept/Improved_Research_Proposal_TP143355_v2.docx
+
+parameters:
+  baseline_propensity:
+    evidence_status: PROXY_CALIBRATED
+    conceptual_role: empirical_proxy_baseline_probability
+    simulator_role: baseline_anchor_pending_mapping
+    simulator_readiness: NOT_YET_SIMULATOR_READY
+    population_scope: population_wide
+    history_state_specific_baseline: false
+    time_step_conversion: prohibited_in_phase3d
+    full_data_refit_eligible: true
+    full_data_refit_policy: conditional_population_wide_baseline_only
+    researcher_decision_required: true
+    evidence_source_refs: [phase3b_coefficients, phase3b_metrics, phase3b_report]
+    unit: probability_over_observable_180_day_horizon
+    transferability_limit: olist_proxy_not_malaysian_baseline
+    reasoning: Population prevalence is descriptively stable enough to anchor a later Olist proxy baseline, but simulator opportunity and time-step semantics remain undefined.
+    evidence_assessment:
+      conceptual_alignment: The 180-day prevalence is an Olist repeat-purchase baseline, but not yet a simulator opportunity probability.
+      directional_consistency: Not applicable to a baseline level.
+      representation_robustness: Population-wide prevalence is retained without a sparse history-state split.
+      temporal_robustness: Train and holdout prevalence are close, while covariate ranking is unstable.
+      horizon_robustness: Horizon-specific baselines differ and are not converted across time scales.
+      event_support: The 180-day population has substantially more support than the returning-only state.
+      uncertainty_summary: Later refitting may estimate an Olist proxy baseline, subject to unresolved mapping uncertainty.
+      holdout_stability: Holdout prevalence is descriptively close to training prevalence.
+
+  price_behavioural_effect:
+    evidence_status: SCENARIO_CONTROLLED
+    conceptual_role: price_change_to_purchase_utility
+    simulator_role: configured_assumption_pending_later_design
+    behavioural_sensitivity_source: external_evidence_or_researcher_assumption
+    input_scenario_examples: [minus_10_percent, minus_5_percent, zero_percent, plus_5_percent, plus_10_percent]
+    full_data_refit_eligible: false
+    full_data_refit_policy: prohibited_for_simulator_price_coefficient
+    researcher_decision_required: true
+    evidence_source_refs: [phase3c_price, phase3c_temporal, phase3c_horizon, phase3c_report]
+    unit: future_assumption_scale_not_selected
+    transferability_limit: olist_does_not_establish_malaysian_price_sensitivity
+    reasoning: Positive proxy estimates with intervals crossing zero do not justify sign reversal or a manufactured negative price penalty.
+    evidence_assessment:
+      conceptual_alignment: Relative price is scenario-relevant, but episode expenditure is not itself price sensitivity.
+      directional_consistency: Pre-specified 180-day price point estimates are positive rather than the expected penalty direction.
+      representation_robustness: A0, A1, and A2 share direction but represent different constructs and cannot be pooled.
+      temporal_robustness: T10 through T25 retain positive point estimates with intervals crossing zero.
+      horizon_robustness: Native and common-cohort horizon evidence is unstable and event-constrained.
+      event_support: Primary 180-day fits have support, but longer-horizon training support becomes sparse.
+      uncertainty_summary: Sampling and robustness evidence does not identify a defensible negative behavioural coefficient.
+      holdout_stability: Later-period discrimination is approximately chance and Average Precision remains near prevalence.
+
+  delivery_behavioural_effect:
+    evidence_status: UNCERTAINTY_BOUNDED_PROXY
+    conceptual_role: signed_days_relative_to_promise
+    simulator_role: bounded_proxy_pending_refit_and_range_approval
+    primary_parameterization: signed_delivery_difference_days
+    full_data_refit_eligible: true
+    full_data_refit_policy: eligible_for_central_signed_days_proxy_only
+    uncertainty_must_include_zero: true
+    positive_values_must_remain_representable: true
+    uncertainty_representation: scenario_sweep_range
+    coefficient_sampling_enabled: false
+    incompatible_representation_pooling: prohibited
+    researcher_decision_required: true
+    evidence_source_refs: [phase3c_delivery, phase3c_temporal, phase3c_horizon, phase3c_report]
+    unit: log_odds_change_per_signed_delivery_day
+    transferability_limit: olist_proxy_not_malaysian_delivery_sensitivity
+    reasoning: Direction is consistently negative but uncertainty crosses zero and magnitude is not stable enough for a fixed coefficient.
+    evidence_assessment:
+      conceptual_alignment: Signed days directly represent performance relative to the promised delivery date.
+      directional_consistency: B0, B1, B2 and T10 through T25 have negative point estimates.
+      representation_robustness: Direction is stable, but magnitudes and calibration vary across incompatible delivery representations.
+      temporal_robustness: Same-scale signed-day estimates remain negative across chronological cutoffs with intervals crossing zero.
+      horizon_robustness: Horizon results are unstable and the common 270-day cohort is severely event-constrained.
+      event_support: Primary 180-day support is adequate for an anchor but not for a fixed transferable effect.
+      uncertainty_summary: Customer-clustered and same-scale temporal uncertainty must retain negative, zero, and positive values.
+      holdout_stability: Later-period discrimination is weak and calibration behavior varies.
+    external_directional_scenario:
+      permitted_later: true
+      evidence_label: external_assumption
+      separate_from_empirical_olist_uncertainty: true
+      may_modify_empirical_interval: false
+
+  history_state_behavioural_effect:
+    evidence_status: EXCLUDED_BEHAVIOURAL_EFFECT
+    conceptual_role: first_purchase_vs_returning_utility_shift
+    simulator_role: none
+    full_data_refit_eligible: false
+    full_data_refit_policy: prohibited_under_current_design
+    researcher_decision_required: true
+    evidence_source_refs: [phase3b_coefficients, phase3b_report]
+    unit: none
+    transferability_limit: sparse_olist_training_support
+    reasoning: Nine returning positive training events do not support direct use of the M2 coefficient.
+    evidence_assessment:
+      conceptual_alignment: First-purchase versus returning is a valid structural state distinction.
+      directional_consistency: The sparse M2 coefficient is not sufficient for behavioural calibration.
+      representation_robustness: No approved interaction or alternate behavioural representation was estimated.
+      temporal_robustness: Returning-event support is too sparse for a stable temporal coefficient assessment.
+      horizon_robustness: Horizon evidence does not establish a history-state behavioural effect.
+      event_support: The frozen training split contains 171 returning rows and nine returning positives.
+      uncertainty_summary: Sparse support prevents defensible direct coefficient use.
+      holdout_stability: Structural state remains useful even though a behavioural coefficient is excluded.
+
+structural_states:
+  history_state:
+    enabled: true
+    values: [first_purchase, returning]
+    behavioural_coefficient_enabled: false

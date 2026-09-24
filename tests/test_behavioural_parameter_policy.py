@@ -1,0 +1,210 @@
+"""Deterministic tests for the Phase 3D behavioural-parameter policy."""
+
+from copy import deepcopy
+
+import pytest
+
+from sme_sim.config import ConfigError
+from sme_sim.data.behavioural_parameter_policy import (
+    ALLOWED_EVIDENCE_STATUSES,
+    BehaviouralParameterPolicy,
+    EvidenceStatus,
+)
+
+
+ASSESSMENT = {
+    "conceptual_alignment": "aligned",
+    "directional_consistency": "descriptive",
+    "representation_robustness": "bounded",
+    "temporal_robustness": "bounded",
+    "horizon_robustness": "limited",
+    "event_support": "reported",
+    "uncertainty_summary": "explicit",
+    "holdout_stability": "reported",
+}
+
+
+def _common_parameter(status: str, role: str, simulator_role: str) -> dict:
+    return {
+        "evidence_status": status,
+        "conceptual_role": role,
+        "simulator_role": simulator_role,
+        "full_data_refit_eligible": False,
+        "full_data_refit_policy": "prohibited_under_current_design",
+        "researcher_decision_required": True,
+        "evidence_source_refs": ["phase3c_report"],
+        "unit": "none",
+        "transferability_limit": "olist_proxy_only",
+        "reasoning": "Researcher-authored methodological decision.",
+        "evidence_assessment": deepcopy(ASSESSMENT),
+    }
+
+
+def policy_mapping() -> dict:
+    baseline = _common_parameter(
+        "PROXY_CALIBRATED",
+        "empirical_proxy_baseline_probability",
+        "baseline_anchor_pending_mapping",
+    )
+    baseline.update(
+        {
+            "simulator_readiness": "NOT_YET_SIMULATOR_READY",
+            "population_scope": "population_wide",
+            "history_state_specific_baseline": False,
+            "time_step_conversion": "prohibited_in_phase3d",
+            "full_data_refit_eligible": True,
+            "full_data_refit_policy": "conditional_population_wide_baseline_only",
+            "evidence_source_refs": [
+                "phase3b_coefficients",
+                "phase3b_metrics",
+                "phase3b_report",
+            ],
+            "unit": "probability_over_observable_180_day_horizon",
+        }
+    )
+    price = _common_parameter(
+        "SCENARIO_CONTROLLED",
+        "price_change_to_purchase_utility",
+        "configured_assumption_pending_later_design",
+    )
+    price.update(
+        {
+            "behavioural_sensitivity_source": "external_evidence_or_researcher_assumption",
+            "input_scenario_examples": [
+                "minus_10_percent",
+                "minus_5_percent",
+                "zero_percent",
+                "plus_5_percent",
+                "plus_10_percent",
+            ],
+            "evidence_source_refs": [
+                "phase3c_price",
+                "phase3c_temporal",
+                "phase3c_horizon",
+                "phase3c_report",
+            ],
+            "unit": "future_assumption_scale_not_selected",
+        }
+    )
+    delivery = _common_parameter(
+        "UNCERTAINTY_BOUNDED_PROXY",
+        "signed_days_relative_to_promise",
+        "bounded_proxy_pending_refit_and_range_approval",
+    )
+    delivery.update(
+        {
+            "primary_parameterization": "signed_delivery_difference_days",
+            "full_data_refit_eligible": True,
+            "full_data_refit_policy": "eligible_for_central_signed_days_proxy_only",
+            "uncertainty_must_include_zero": True,
+            "positive_values_must_remain_representable": True,
+            "uncertainty_representation": "scenario_sweep_range",
+            "coefficient_sampling_enabled": False,
+            "incompatible_representation_pooling": "prohibited",
+            "evidence_source_refs": [
+                "phase3c_delivery",
+                "phase3c_temporal",
+                "phase3c_horizon",
+                "phase3c_report",
+            ],
+            "unit": "log_odds_change_per_signed_delivery_day",
+            "external_directional_scenario": {
+                "permitted_later": True,
+                "evidence_label": "external_assumption",
+                "separate_from_empirical_olist_uncertainty": True,
+                "may_modify_empirical_interval": False,
+            },
+        }
+    )
+    history = _common_parameter(
+        "EXCLUDED_BEHAVIOURAL_EFFECT",
+        "first_purchase_vs_returning_utility_shift",
+        "none",
+    )
+    history["evidence_source_refs"] = ["phase3b_coefficients", "phase3b_report"]
+    return {
+        "policy_version": 1,
+        "evidence_boundary": {
+            "empirical_context": "brazilian_olist_proxy",
+            "target_context": "malaysian_ecommerce_sme_exploratory_decision_support",
+            "causal_claims": "prohibited",
+            "malaysian_parameter_claims": "prohibited",
+        },
+        "uncertainty_policy": {
+            "method": "hybrid_researcher_declared_range",
+            "representation": "scenario_sweep_range",
+            "coefficient_sampling_enabled": False,
+            "incompatible_scale_pooling": "prohibited",
+            "extrema_are_probability_distribution": False,
+            "transferability_uncertainty": "narrative_only",
+        },
+        "evidence_sources": {
+            "phase3b_coefficients": "outputs/calibration/phase3b_coefficients.csv",
+            "phase3b_metrics": "outputs/calibration/phase3b_metrics.csv",
+            "phase3b_report": "outputs/reports/olist_phase3b_logistic_calibration.md",
+            "phase3c_price": "outputs/calibration/phase3c_price_robustness.csv",
+            "phase3c_delivery": "outputs/calibration/phase3c_delivery_robustness.csv",
+            "phase3c_horizon": "outputs/calibration/phase3c_horizon_robustness.csv",
+            "phase3c_temporal": "outputs/calibration/phase3c_temporal_robustness.csv",
+            "phase3c_report": "outputs/reports/olist_phase3c_robustness_analysis.md",
+            "phase3c_design": "docs/superpowers/specs/phase3c.md",
+            "proposal": "../Concept/proposal.docx",
+        },
+        "parameters": {
+            "baseline_propensity": baseline,
+            "price_behavioural_effect": price,
+            "delivery_behavioural_effect": delivery,
+            "history_state_behavioural_effect": history,
+        },
+        "structural_states": {
+            "history_state": {
+                "enabled": True,
+                "values": ["first_purchase", "returning"],
+                "behavioural_coefficient_enabled": False,
+            }
+        },
+    }
+
+
+def test_allowed_statuses_are_exact() -> None:
+    assert ALLOWED_EVIDENCE_STATUSES == {
+        "PROXY_CALIBRATED",
+        "UNCERTAINTY_BOUNDED_PROXY",
+        "SCENARIO_CONTROLLED",
+        "EXCLUDED_BEHAVIOURAL_EFFECT",
+    }
+    assert {status.value for status in EvidenceStatus} == ALLOWED_EVIDENCE_STATUSES
+
+
+def test_policy_rejects_invalid_status() -> None:
+    values = policy_mapping()
+    values["parameters"]["price_behavioural_effect"]["evidence_status"] = "LIKELY_VALID"
+    with pytest.raises(ConfigError, match="evidence_status"):
+        BehaviouralParameterPolicy.from_mapping(values)
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        (("unexpected",), True),
+        (("evidence_boundary", "unexpected"), "x"),
+        (("parameters", "baseline_propensity", "unexpected"), "x"),
+        (("parameters", "baseline_propensity", "evidence_assessment", "unexpected"), "x"),
+        (("structural_states", "history_state", "unexpected"), "x"),
+    ],
+)
+def test_policy_rejects_unknown_keys(path: tuple[str, ...], value: object) -> None:
+    values = deepcopy(policy_mapping())
+    target = values
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = value
+    with pytest.raises(ConfigError, match="unknown"):
+        BehaviouralParameterPolicy.from_mapping(values)
+
+
+def test_policy_rejects_string_where_boolean_is_required() -> None:
+    values = policy_mapping()
+    values["uncertainty_policy"]["coefficient_sampling_enabled"] = "false"
+    with pytest.raises(ConfigError, match="boolean"):
+        BehaviouralParameterPolicy.from_mapping(values)

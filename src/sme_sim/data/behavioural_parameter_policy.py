@@ -1,0 +1,414 @@
+"""Phase 3D behavioural-parameter evidence policy and traceability."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any, Mapping
+
+from sme_sim.config import ConfigError, load_yaml_config
+
+
+class EvidenceStatus(str, Enum):
+    """Researcher-authored evidence statuses permitted by Phase 3D."""
+
+    PROXY_CALIBRATED = "PROXY_CALIBRATED"
+    UNCERTAINTY_BOUNDED_PROXY = "UNCERTAINTY_BOUNDED_PROXY"
+    SCENARIO_CONTROLLED = "SCENARIO_CONTROLLED"
+    EXCLUDED_BEHAVIOURAL_EFFECT = "EXCLUDED_BEHAVIOURAL_EFFECT"
+
+
+ALLOWED_EVIDENCE_STATUSES = {status.value for status in EvidenceStatus}
+
+PARAMETER_NAMES = (
+    "baseline_propensity",
+    "price_behavioural_effect",
+    "delivery_behavioural_effect",
+    "history_state_behavioural_effect",
+)
+
+ASSESSMENT_FIELDS = (
+    "conceptual_alignment",
+    "directional_consistency",
+    "representation_robustness",
+    "temporal_robustness",
+    "horizon_robustness",
+    "event_support",
+    "uncertainty_summary",
+    "holdout_stability",
+)
+
+TOP_LEVEL_FIELDS = {
+    "policy_version",
+    "evidence_boundary",
+    "uncertainty_policy",
+    "evidence_sources",
+    "parameters",
+    "structural_states",
+}
+
+EVIDENCE_BOUNDARY_FIELDS = {
+    "empirical_context",
+    "target_context",
+    "causal_claims",
+    "malaysian_parameter_claims",
+}
+
+UNCERTAINTY_POLICY_FIELDS = {
+    "method",
+    "representation",
+    "coefficient_sampling_enabled",
+    "incompatible_scale_pooling",
+    "extrema_are_probability_distribution",
+    "transferability_uncertainty",
+}
+
+EVIDENCE_SOURCE_FIELDS = {
+    "phase3b_coefficients",
+    "phase3b_metrics",
+    "phase3b_report",
+    "phase3c_price",
+    "phase3c_delivery",
+    "phase3c_horizon",
+    "phase3c_temporal",
+    "phase3c_report",
+    "phase3c_design",
+    "proposal",
+}
+
+COMMON_PARAMETER_FIELDS = {
+    "evidence_status",
+    "conceptual_role",
+    "simulator_role",
+    "full_data_refit_eligible",
+    "full_data_refit_policy",
+    "researcher_decision_required",
+    "evidence_source_refs",
+    "unit",
+    "transferability_limit",
+    "reasoning",
+    "evidence_assessment",
+}
+
+PARAMETER_METADATA_FIELDS = {
+    "baseline_propensity": {
+        "simulator_readiness",
+        "population_scope",
+        "history_state_specific_baseline",
+        "time_step_conversion",
+    },
+    "price_behavioural_effect": {
+        "behavioural_sensitivity_source",
+        "input_scenario_examples",
+    },
+    "delivery_behavioural_effect": {
+        "primary_parameterization",
+        "uncertainty_must_include_zero",
+        "positive_values_must_remain_representable",
+        "uncertainty_representation",
+        "coefficient_sampling_enabled",
+        "incompatible_representation_pooling",
+        "external_directional_scenario",
+    },
+    "history_state_behavioural_effect": set(),
+}
+
+EXTERNAL_DIRECTIONAL_FIELDS = {
+    "permitted_later",
+    "evidence_label",
+    "separate_from_empirical_olist_uncertainty",
+    "may_modify_empirical_interval",
+}
+
+STRUCTURAL_STATE_FIELDS = {"enabled", "values", "behavioural_coefficient_enabled"}
+
+
+def _as_mapping(value: object, context: str) -> Mapping[str, Any]:
+    if not isinstance(value, Mapping):
+        raise ConfigError(f"Configuration field '{context}' must be a mapping.")
+    return value
+
+
+def _require_exact_keys(
+    value: Mapping[str, Any], expected: set[str], context: str
+) -> None:
+    actual = set(value)
+    missing = expected - actual
+    unknown = actual - expected
+    if missing:
+        raise ConfigError(
+            f"Configuration field '{context}' is missing keys: {', '.join(sorted(missing))}"
+        )
+    if unknown:
+        raise ConfigError(
+            f"Configuration field '{context}' has unknown keys: {', '.join(sorted(unknown))}"
+        )
+
+
+def _require_non_empty_string(value: object, context: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError(f"Configuration field '{context}' must be a non-empty string.")
+    return value
+
+
+def _require_bool(value: object, context: str) -> bool:
+    if not isinstance(value, bool):
+        raise ConfigError(f"Configuration field '{context}' must be boolean.")
+    return value
+
+
+def _require_string_sequence(value: object, context: str) -> tuple[str, ...]:
+    if not isinstance(value, list) or not value:
+        raise ConfigError(f"Configuration field '{context}' must be a non-empty list.")
+    return tuple(
+        _require_non_empty_string(item, f"{context}[{index}]")
+        for index, item in enumerate(value)
+    )
+
+
+def _freeze(value: object) -> object:
+    if isinstance(value, Mapping):
+        return MappingProxyType({str(key): _freeze(item) for key, item in value.items()})
+    if isinstance(value, list):
+        return tuple(_freeze(item) for item in value)
+    return value
+
+
+@dataclass(frozen=True)
+class ParameterPolicy:
+    """One researcher-authored parameter evidence decision."""
+
+    name: str
+    evidence_status: EvidenceStatus
+    conceptual_role: str
+    simulator_role: str
+    full_data_refit_eligible: bool
+    full_data_refit_policy: str
+    researcher_decision_required: bool
+    evidence_source_refs: tuple[str, ...]
+    unit: str
+    transferability_limit: str
+    reasoning: str
+    evidence_assessment: Mapping[str, str]
+    metadata: Mapping[str, object]
+
+
+@dataclass(frozen=True)
+class BehaviouralParameterPolicy:
+    """Validated Phase 3D policy with no fitted numerical parameter values."""
+
+    policy_version: int
+    evidence_boundary: Mapping[str, str]
+    uncertainty_policy: Mapping[str, object]
+    evidence_sources: Mapping[str, str]
+    parameters: Mapping[str, ParameterPolicy]
+    structural_states: Mapping[str, object]
+
+    @classmethod
+    def from_mapping(cls, raw: Mapping[str, object]) -> "BehaviouralParameterPolicy":
+        policy = _parse_behavioural_parameter_policy(raw)
+        validate_policy_semantics(policy)
+        return policy
+
+    @classmethod
+    def from_yaml(cls, path: str | Path) -> "BehaviouralParameterPolicy":
+        return cls.from_mapping(load_yaml_config(path))
+
+
+def _parse_parameter(name: str, raw: object) -> ParameterPolicy:
+    mapping = _as_mapping(raw, f"parameters.{name}")
+    metadata_fields = PARAMETER_METADATA_FIELDS[name]
+    _require_exact_keys(
+        mapping,
+        COMMON_PARAMETER_FIELDS | metadata_fields,
+        f"parameters.{name}",
+    )
+
+    try:
+        status = EvidenceStatus(mapping["evidence_status"])
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(
+            f"Configuration field 'parameters.{name}.evidence_status' is invalid."
+        ) from exc
+
+    assessment = _as_mapping(
+        mapping["evidence_assessment"], f"parameters.{name}.evidence_assessment"
+    )
+    _require_exact_keys(
+        assessment,
+        set(ASSESSMENT_FIELDS),
+        f"parameters.{name}.evidence_assessment",
+    )
+    parsed_assessment = {
+        field: _require_non_empty_string(
+            assessment[field], f"parameters.{name}.evidence_assessment.{field}"
+        )
+        for field in ASSESSMENT_FIELDS
+    }
+
+    metadata = {field: mapping[field] for field in metadata_fields}
+    for field in (
+        "history_state_specific_baseline",
+        "uncertainty_must_include_zero",
+        "positive_values_must_remain_representable",
+        "coefficient_sampling_enabled",
+    ):
+        if field in metadata:
+            _require_bool(metadata[field], f"parameters.{name}.{field}")
+    if "input_scenario_examples" in metadata:
+        metadata["input_scenario_examples"] = _require_string_sequence(
+            metadata["input_scenario_examples"],
+            f"parameters.{name}.input_scenario_examples",
+        )
+    if "external_directional_scenario" in metadata:
+        external = _as_mapping(
+            metadata["external_directional_scenario"],
+            f"parameters.{name}.external_directional_scenario",
+        )
+        _require_exact_keys(
+            external,
+            EXTERNAL_DIRECTIONAL_FIELDS,
+            f"parameters.{name}.external_directional_scenario",
+        )
+        for field in (
+            "permitted_later",
+            "separate_from_empirical_olist_uncertainty",
+            "may_modify_empirical_interval",
+        ):
+            _require_bool(external[field], f"parameters.{name}.{field}")
+        _require_non_empty_string(
+            external["evidence_label"], f"parameters.{name}.evidence_label"
+        )
+
+    return ParameterPolicy(
+        name=name,
+        evidence_status=status,
+        conceptual_role=_require_non_empty_string(
+            mapping["conceptual_role"], f"parameters.{name}.conceptual_role"
+        ),
+        simulator_role=_require_non_empty_string(
+            mapping["simulator_role"], f"parameters.{name}.simulator_role"
+        ),
+        full_data_refit_eligible=_require_bool(
+            mapping["full_data_refit_eligible"],
+            f"parameters.{name}.full_data_refit_eligible",
+        ),
+        full_data_refit_policy=_require_non_empty_string(
+            mapping["full_data_refit_policy"],
+            f"parameters.{name}.full_data_refit_policy",
+        ),
+        researcher_decision_required=_require_bool(
+            mapping["researcher_decision_required"],
+            f"parameters.{name}.researcher_decision_required",
+        ),
+        evidence_source_refs=_require_string_sequence(
+            mapping["evidence_source_refs"],
+            f"parameters.{name}.evidence_source_refs",
+        ),
+        unit=_require_non_empty_string(mapping["unit"], f"parameters.{name}.unit"),
+        transferability_limit=_require_non_empty_string(
+            mapping["transferability_limit"],
+            f"parameters.{name}.transferability_limit",
+        ),
+        reasoning=_require_non_empty_string(
+            mapping["reasoning"], f"parameters.{name}.reasoning"
+        ),
+        evidence_assessment=MappingProxyType(parsed_assessment),
+        metadata=_freeze(metadata),
+    )
+
+
+def _parse_behavioural_parameter_policy(
+    raw: Mapping[str, object],
+) -> BehaviouralParameterPolicy:
+    mapping = _as_mapping(raw, "root")
+    _require_exact_keys(mapping, TOP_LEVEL_FIELDS, "root")
+
+    version = mapping["policy_version"]
+    if isinstance(version, bool) or not isinstance(version, int) or version != 1:
+        raise ConfigError("Configuration field 'policy_version' must equal integer 1.")
+
+    boundary = _as_mapping(mapping["evidence_boundary"], "evidence_boundary")
+    _require_exact_keys(boundary, EVIDENCE_BOUNDARY_FIELDS, "evidence_boundary")
+    parsed_boundary = {
+        field: _require_non_empty_string(boundary[field], f"evidence_boundary.{field}")
+        for field in EVIDENCE_BOUNDARY_FIELDS
+    }
+
+    uncertainty = _as_mapping(mapping["uncertainty_policy"], "uncertainty_policy")
+    _require_exact_keys(uncertainty, UNCERTAINTY_POLICY_FIELDS, "uncertainty_policy")
+    for field in ("coefficient_sampling_enabled", "extrema_are_probability_distribution"):
+        _require_bool(uncertainty[field], f"uncertainty_policy.{field}")
+    for field in UNCERTAINTY_POLICY_FIELDS - {
+        "coefficient_sampling_enabled",
+        "extrema_are_probability_distribution",
+    }:
+        _require_non_empty_string(uncertainty[field], f"uncertainty_policy.{field}")
+
+    sources = _as_mapping(mapping["evidence_sources"], "evidence_sources")
+    _require_exact_keys(sources, EVIDENCE_SOURCE_FIELDS, "evidence_sources")
+    parsed_sources = {
+        field: _require_non_empty_string(sources[field], f"evidence_sources.{field}")
+        for field in EVIDENCE_SOURCE_FIELDS
+    }
+
+    parameters = _as_mapping(mapping["parameters"], "parameters")
+    _require_exact_keys(parameters, set(PARAMETER_NAMES), "parameters")
+    parsed_parameters = {
+        name: _parse_parameter(name, parameters[name]) for name in PARAMETER_NAMES
+    }
+    for parameter in parsed_parameters.values():
+        missing_sources = set(parameter.evidence_source_refs) - set(parsed_sources)
+        if missing_sources:
+            raise ConfigError(
+                f"Parameter '{parameter.name}' references unknown evidence sources: "
+                + ", ".join(sorted(missing_sources))
+            )
+
+    structural = _as_mapping(mapping["structural_states"], "structural_states")
+    _require_exact_keys(structural, {"history_state"}, "structural_states")
+    history_state = _as_mapping(
+        structural["history_state"], "structural_states.history_state"
+    )
+    _require_exact_keys(
+        history_state, STRUCTURAL_STATE_FIELDS, "structural_states.history_state"
+    )
+    _require_bool(history_state["enabled"], "structural_states.history_state.enabled")
+    _require_bool(
+        history_state["behavioural_coefficient_enabled"],
+        "structural_states.history_state.behavioural_coefficient_enabled",
+    )
+    parsed_history_state = {
+        "enabled": history_state["enabled"],
+        "values": _require_string_sequence(
+            history_state["values"], "structural_states.history_state.values"
+        ),
+        "behavioural_coefficient_enabled": history_state[
+            "behavioural_coefficient_enabled"
+        ],
+    }
+
+    return BehaviouralParameterPolicy(
+        policy_version=version,
+        evidence_boundary=MappingProxyType(parsed_boundary),
+        uncertainty_policy=_freeze(uncertainty),
+        evidence_sources=MappingProxyType(parsed_sources),
+        parameters=MappingProxyType(parsed_parameters),
+        structural_states=MappingProxyType(
+            {"history_state": MappingProxyType(parsed_history_state)}
+        ),
+    )
+
+
+def validate_policy_semantics(policy: BehaviouralParameterPolicy) -> None:
+    """Task 2 adds the frozen Phase 3D semantic assertions."""
+
+
+def load_behavioural_parameter_policy(
+    path: str | Path,
+) -> BehaviouralParameterPolicy:
+    """Load and validate the researcher-authored Phase 3D policy."""
+
+    return BehaviouralParameterPolicy.from_yaml(path)
