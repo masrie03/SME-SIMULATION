@@ -165,14 +165,18 @@ It must not contain a classifier, model fitter, coefficient sampler, utility equ
 
 The baseline receives candidate status `PROXY_CALIBRATED`, using approach 2. A later approved phase may estimate an Olist proxy baseline probability on the full eligible complete-case 180-day population and transform it to the utility scale if required. It must not blindly copy the M1 intercept.
 
+The primary baseline is population-wide. History state does not define separate primary calibrated baseline probabilities because its behavioural coefficient has insufficient event support. Retaining `history_state` structurally does not authorize state-specific baseline calibration.
+
+The baseline must also be marked `NOT_YET_SIMULATOR_READY`. The mapping between the 180-day Olist outcome and the future simulator opportunity/time-step semantics is unresolved. Phase 3D must not convert the 180-day probability into a weekly, daily, or per-opportunity probability by division, annualisation, hazard conversion, or another transformation.
+
 This recommendation is conditional on a later parameter-mapping specification defining:
 
 - the simulator opportunity and time unit;
 - the reference price and delivery state;
 - how scenario effects are centred so the baseline remains interpretable; and
-- whether the baseline is population-wide or state-conditioned.
+- how the single population-wide baseline is preserved when later effects are introduced.
 
-If those semantics do not match the 180-day outcome, the baseline must be reclassified before use rather than silently rescaled. The resulting value remains an Olist proxy baseline, never a Malaysian retention probability.
+If those semantics do not match the 180-day outcome, the baseline must be reclassified before use rather than silently rescaled. The resulting value remains an Olist proxy baseline, never a Malaysian retention probability. Any time-step or opportunity mapping belongs to a later formal behavioural/simulation design.
 
 Full-data baseline re-estimation is eligible after those conditions are approved. Phase 3D does not perform it.
 
@@ -193,6 +197,8 @@ A later simulator design may expose:
 
 No numerical sensitivity value or sign constraint is selected in Phase 3D. Any future negative-price-sensitivity assumption must be labelled as an assumption, not an Olist estimate. The category-relative price construct may remain the primary scenario input without implying an empirically calibrated behavioural response.
 
+Any later numerical price-sensitivity band must come from separately justified external evidence and/or a researcher-declared assumption. It must not be created by reversing the Olist point estimate, extracting a negative subrange from an Olist confidence interval, or manufacturing low/base/high values from the existing proxy estimates. The approved -10%, -5%, 0%, +5%, and +10% price-input changes remain input scenarios only; they do not supply the behavioural response coefficient.
+
 ## Delivery policy
 
 Delivery receives candidate status `UNCERTAINTY_BOUNDED_PROXY`.
@@ -207,7 +213,9 @@ The retained parameterization is `signed_delivery_difference_days` because it:
 
 A later approved full-data refit may supply the central Olist proxy estimate for this signed-day coefficient. That central estimate must not be treated as a fixed truth. Uncertainty must combine clustered sampling uncertainty with same-parameterization temporal robustness evidence and an explicitly declared researcher range.
 
-Zero effect must remain inside the considered uncertainty set because the clustered confidence interval crosses zero. Phase 3D does not truncate the range to negative values. A future directional constraint would require independent literature, expert, or design justification and explicit approval.
+Zero effect and positive coefficient values must remain representable in the empirical uncertainty evidence because the clustered confidence interval crosses zero. Phase 3D does not truncate the range to negative values. The future representation is a scenario/sweep range, not a probability distribution, unless a distribution is independently justified later. Phase 3D does not implement coefficient sampling.
+
+A future theory-, literature-, or expert-informed directional sensitivity scenario may be introduced only as explicitly labelled external-assumption evidence. It must remain separate from the empirical Olist uncertainty representation and must never retroactively truncate, rewrite, or relabel the empirical confidence interval.
 
 B1 late-only and B2 binary-late results remain representation-sensitivity evidence. Their raw coefficients must not be pooled with B0 because they use different units.
 
@@ -244,7 +252,7 @@ Limitations: extrema are not a probability distribution, depend on the pre-speci
 
 ### Option 3: Hybrid researcher-declared range
 
-Use a later central proxy estimate where eligible, the clustered interval for the same parameterization, same-scale Phase 3C temporal evidence, and transparent scenario bounds. The result is an uncertainty-analysis range, not an estimated population distribution.
+Use a later central proxy estimate where eligible, the clustered interval for the same signed-days parameterization, same-scale Phase 3C temporal evidence, an explicit zero-effect reference case, and transparent researcher-declared scenario bounds. The result is an uncertainty-analysis scenario/sweep range, not an estimated population distribution.
 
 Advantages: respects sampling uncertainty, observed instability, conceptual interpretation, and exploratory scenario use.
 
@@ -259,7 +267,7 @@ Use Option 3. It matches the exploratory microsimulation purpose and avoids fals
 - researcher-declared scenario uncertainty; and
 - transferability uncertainty, which is narrative rather than numerically estimated from Olist.
 
-Phase 3D selects the method but no numerical range. Coefficient sampling is deferred.
+Phase 3D selects the method but no numerical range. Coefficient sampling is prohibited in Phase 3D and remains deferred unless a probability distribution is independently justified later.
 
 ## Scale-comparability rules
 
@@ -288,7 +296,7 @@ Phase 3D does not run a full-data refit. It defines eligibility:
 
 | Quantity | Candidate status | Later full-data action |
 | --- | --- | --- |
-| Baseline propensity | `PROXY_CALIBRATED` | Eligible for separate baseline re-estimation after opportunity/reference-state mapping is approved. |
+| Baseline propensity | `PROXY_CALIBRATED` and `NOT_YET_SIMULATOR_READY` | Eligible for population-wide baseline re-estimation after opportunity/reference-state mapping is approved; no Phase 3D time-scale conversion. |
 | Price behavioural sensitivity | `SCENARIO_CONTROLLED` | Not eligible for a refit whose purpose is to manufacture a simulator coefficient. A nuisance estimate may arise in a separately approved model but cannot be mapped as the price parameter. |
 | Signed delivery effect | `UNCERTAINTY_BOUNDED_PROXY` | Eligible for a central proxy refit using the frozen signed-day parameterization; uncertainty remains separate and must include zero unless independently constrained later. |
 | History-state behavioural effect | `EXCLUDED_BEHAVIOURAL_EFFECT` | Not eligible under the current design. Structural state remains available. |
@@ -320,6 +328,10 @@ parameters:
     evidence_status: PROXY_CALIBRATED
     conceptual_role: empirical_proxy_baseline_probability
     simulator_role: baseline_anchor_pending_mapping
+    simulator_readiness: NOT_YET_SIMULATOR_READY
+    population_scope: population_wide
+    history_state_specific_baseline: false
+    time_step_conversion: prohibited_in_phase3d
     full_data_refit_eligible: true
     researcher_decision_required: true
 
@@ -327,6 +339,7 @@ parameters:
     evidence_status: SCENARIO_CONTROLLED
     conceptual_role: price_change_to_purchase_utility
     simulator_role: configured_assumption_pending_later_design
+    behavioural_sensitivity_source: external_evidence_or_researcher_assumption
     full_data_refit_eligible: false
     researcher_decision_required: true
 
@@ -336,6 +349,9 @@ parameters:
     simulator_role: bounded_proxy_pending_refit_and_range_approval
     full_data_refit_eligible: true
     uncertainty_must_include_zero: true
+    positive_values_must_remain_representable: true
+    uncertainty_representation: scenario_sweep_range
+    coefficient_sampling_enabled: false
     researcher_decision_required: true
 
   history_state_behavioural_effect:
@@ -410,6 +426,9 @@ The report must state:
 - price input scenarios are distinct from price behavioural sensitivity;
 - structural history state is distinct from a history-state coefficient;
 - zero remains visible in delivery uncertainty;
+- positive delivery-coefficient values remain visible in empirical uncertainty evidence;
+- the population-wide baseline is not simulator-ready and is not converted to another time scale;
+- any expert- or literature-constrained delivery scenario remains separate from empirical Olist uncertainty;
 - Olist evidence is associative and does not establish Malaysian parameters; and
 - no full-data refit or simulation is performed.
 
@@ -439,6 +458,12 @@ The later implementation must use deterministic synthetic tests and no real Olis
 - signed delivery represented as `UNCERTAINTY_BOUNDED_PROXY` with zero retained in future uncertainty semantics;
 - history state enabled structurally while its behavioural coefficient is excluded;
 - baseline represented as a proxy baseline subject to mapping conditions;
+- population-wide baseline enforcement and rejection of history-state-specific primary baselines;
+- `NOT_YET_SIMULATOR_READY` baseline metadata and rejection of daily, weekly, hazard, annualised, or per-opportunity conversion metadata;
+- rejection of price bands derived by sign reversal, confidence-interval slicing, or low/base/high transformation of Olist estimates;
+- delivery empirical uncertainty preserving zero and positive values;
+- external directional constraints represented separately from empirical Olist uncertainty;
+- scenario/sweep uncertainty metadata with coefficient sampling disabled;
 - full-data-refit eligibility and ineligibility rules;
 - rejection of incompatible coefficient pooling;
 - hybrid uncertainty-policy metadata;
@@ -513,15 +538,18 @@ Phase 3D implementation will be acceptable only when:
 12. Phase 3B/3C evidence remains read-only and hash-identical.
 13. All deterministic tests and the complete regression suite pass.
 14. No CustomerAgent, simulator equation, scenario run, full-data refit, or later-phase functionality exists.
+15. The primary baseline remains population-wide, is marked `NOT_YET_SIMULATOR_READY`, and is not converted from 180 days to another time or opportunity scale.
+16. Price sensitivity remains assumption-driven and no numerical band is derived from the Olist point estimates or intervals.
+17. Delivery uncertainty is represented as a future scenario/sweep range with zero and positive values retained, no incompatible-scale pooling, and no coefficient sampling.
+18. Any later theory/expert directional delivery scenario remains provenance-separated from empirical Olist uncertainty and cannot rewrite it.
 
 ## Unresolved methodological questions requiring researcher review
 
 The following decisions do not block the design but require explicit researcher approval before implementation or later parameter mapping:
 
-1. Should the baseline remain a single population proxy probability, or should a later separately specified baseline vary by structural history state without using the sparse M2 coefficient?
-2. Which reference state and time/opportunity semantics will map the 180-day Olist baseline into the future microsimulation?
-3. What external evidence, if any, may define low/base/high price-sensitivity assumptions, including whether a zero-effect case is the base case?
-4. How should the future hybrid delivery range combine a full-data clustered interval with T10/T15/T20/T25 same-scale evidence without treating extrema as a probability distribution?
-5. Will later expert review be permitted to impose a directional constraint on delivery, or must all sweeps continue to include positive, zero, and negative effects?
+1. Which reference state and time/opportunity semantics will map the population-wide 180-day Olist baseline into the future microsimulation?
+2. Which separately justified external evidence or researcher assumptions, if any, will define future numerical price-sensitivity bands?
+3. What numerical construction will combine a final signed-day delivery estimate, its customer-clustered uncertainty, and T10/T15/T20/T25 same-scale evidence into a scenario/sweep range without treating extrema as a distribution?
+4. Which later evidence, if any, would independently justify a probability distribution for coefficient sampling or a separate theory/expert-informed directional delivery scenario?
 
 Until these questions are resolved, `researcher_decision_required` remains true and no numerical parameter mapping is authorized.
