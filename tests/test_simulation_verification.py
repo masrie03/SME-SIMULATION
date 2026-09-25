@@ -43,7 +43,11 @@ def trace(**changes: object) -> OpportunityTrace:
 
 
 def delivery(
-    *, event_id: str = "delivery-A-0", event_time: float = 8.0, agent_id: str = "A"
+    *,
+    event_id: str = "delivery-A-0",
+    event_time: float = 8.0,
+    agent_id: str = "A",
+    originating_purchase_time: float = 5.0,
 ) -> SimulationEvent:
     return SimulationEvent.create(
         event_type=EventType.DELIVERY_REALIZATION,
@@ -53,7 +57,7 @@ def delivery(
         event_id=event_id,
         priorities=PRIORITIES,
         originating_purchase_id="purchase-A-0",
-        originating_purchase_time=5.0,
+        originating_purchase_time=originating_purchase_time,
     )
 
 
@@ -139,6 +143,16 @@ def test_unknown_or_duplicate_delivery_realisation_is_rejected() -> None:
         summarize_trace({"A"}, 10.0, [trace()], [delivery(event_id="other")])
     with pytest.raises(TraceInvariantError, match="duplicate delivery"):
         summarize_trace({"A"}, 10.0, [trace()], [delivery(), delivery()])
+
+
+def test_delivery_must_reconcile_to_same_agent_and_purchase_time() -> None:
+    mismatched = delivery(
+        agent_id="B",
+        event_time=3.0,
+        originating_purchase_time=1.0,
+    )
+    with pytest.raises(TraceInvariantError, match="purchasing agent|purchase time"):
+        summarize_trace({"A", "B"}, 10.0, [trace()], [mismatched])
 
 
 def test_summary_metrics_are_distinct_and_reconciled() -> None:

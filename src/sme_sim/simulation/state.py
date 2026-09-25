@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from math import isfinite
+from numbers import Real
 
 import pandas as pd
 
@@ -87,7 +88,7 @@ def state_from_initialization_row(
     prior_count = row["prior_episode_count"]
     if (
         isinstance(prior_count, bool)
-        or not isinstance(prior_count, (int, float))
+        or not isinstance(prior_count, Real)
         or pd.isna(prior_count)
         or float(prior_count) < 0
         or not float(prior_count).is_integer()

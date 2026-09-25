@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 from dataclasses import FrozenInstanceError, replace
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -40,6 +41,23 @@ def make_state(
         lagged_delivery_difference_days=delivery_difference,
         has_lagged_delivery_experience=has_delivery,
     )
+
+
+def test_initialization_accepts_numpy_integer_prior_count() -> None:
+    row = pd.Series(
+        {
+            "prior_episode_count": np.int64(0),
+            "index_episode_max_delivery_difference_days": 0.0,
+        },
+        dtype=object,
+    )
+    state = state_from_initialization_row(
+        row,
+        agent_id="agent-A",
+        last_purchase_time=0.0,
+        eligibility_not_before=0.0,
+    )
+    assert state.history_state is HistoryState.FIRST_PURCHASE
 
 
 def test_first_successful_repeat_transitions_to_returning() -> None:

@@ -47,9 +47,16 @@ class DeliveryPlan:
             raise DeliveryCoherenceError(
                 "actual delivery duration must be strictly positive."
             )
+        computed_actual_duration = (
+            self.estimated_duration_days + self.signed_deviation_days
+        )
+        if computed_actual_duration <= 0:
+            raise DeliveryCoherenceError(
+                "E + D must produce a strictly positive actual delivery duration."
+            )
         if not isclose(
             self.actual_duration_days,
-            self.estimated_duration_days + self.signed_deviation_days,
+            computed_actual_duration,
             rel_tol=0.0,
             abs_tol=1e-12,
         ):

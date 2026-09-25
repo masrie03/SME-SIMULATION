@@ -100,6 +100,18 @@ def test_delivery_plan_rejects_manually_inconsistent_identity() -> None:
         )
 
 
+def test_delivery_plan_rejects_zero_computed_duration_despite_tolerance() -> None:
+    with pytest.raises(DeliveryCoherenceError, match="strictly positive"):
+        DeliveryPlan(
+            purchase_time=0.0,
+            estimated_duration_days=1.0,
+            signed_deviation_days=-1.0,
+            actual_duration_days=5e-13,
+            estimated_delivery_time=1.0,
+            actual_delivery_time=5e-13,
+        )
+
+
 def test_delivery_builder_does_not_mutate_signed_deviation() -> None:
     deviation = -1.25
     plan = build_delivery_plan(3.0, 4.0, deviation)

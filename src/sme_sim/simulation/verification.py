@@ -152,18 +152,33 @@ def summarize_trace(
         item for item in traces if item.opportunity_time is not None and item.opportunity_time <= horizon_value
     )
     scheduled = {
-        item.created_delivery_id
+        item.created_delivery_id: (item.agent_id, item.purchase_time)
         for item in in_horizon
         if item.purchase_made and item.created_delivery_id is not None
     }
-    realised = {
-        event.event_id for event in deliveries if event.event_time <= horizon_value
-    }
-    unknown_realised = realised - scheduled
+    realised_events = tuple(
+        event for event in deliveries if event.event_time <= horizon_value
+    )
+    realised = {event.event_id for event in realised_events}
+    unknown_realised = realised - scheduled.keys()
     if unknown_realised:
         raise TraceInvariantError(
             "A realised delivery must correspond to a scheduled in-horizon purchase."
         )
+    for event in realised_events:
+        purchase_agent, purchase_time = scheduled[event.event_id]
+        if event.agent_id != purchase_agent:
+            raise TraceInvariantError(
+                "A delivery must belong to the same purchasing agent."
+            )
+        if (
+            event.originating_purchase_time != purchase_time
+            or purchase_time is None
+            or event.event_time <= purchase_time
+        ):
+            raise TraceInvariantError(
+                "A delivery must match its purchase time and realize strictly later."
+            )
     if len(scheduled) != sum(item.purchase_made for item in in_horizon):
         raise TraceInvariantError("Each purchase must schedule a unique delivery.")
 
@@ -181,7 +196,7 @@ def summarize_trace(
         churn_proxy_customer_count=churn_count,
         delivery_scheduled_count=len(scheduled),
         delivery_realised_count=len(realised),
-        pending_delivery_count=len(scheduled - realised),
+        pending_delivery_count=len(scheduled.keys() - realised),
         customer_retention_rate=retained_count / baseline_count,
         operational_churn_proxy_rate=churn_count / baseline_count,
         opportunity_conversion_rate=(
