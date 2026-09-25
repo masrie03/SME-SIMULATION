@@ -100,3 +100,19 @@ Customers may contribute multiple eligible episode-level observations. Later reg
 - `history_state` remains a structural `first_purchase`/`returning` agent state, while its sparsely supported behavioural coefficient is `EXCLUDED_BEHAVIOURAL_EFFECT` and is not used in a primary probability equation.
 - Full-data refit eligibility is conditional and quantity-specific: a population-wide baseline may be refitted only after opportunity/time semantics are approved; signed-day delivery may later supply a central proxy; price and history-state effects are ineligible for refits intended to manufacture simulator parameters.
 - No fitted simulator coefficient, coefficient sample, CustomerAgent equation, simulation logic, or Phase 4 functionality is introduced in Phase 3D.
+
+## Phase 4A formal simulation semantics
+
+Phase 4A freezes semantic contracts and verification infrastructure only. The following researcher decisions are explicit and are not inferred automatically from Olist metrics:
+
+- The model uses continuous event time in days with seven-day reporting boundaries over the separately configured 52-period horizon. Reporting time `t` aggregates results and never creates an automatic purchase decision.
+- Eligibility, opportunity realization, and the conditional purchase decision are three separate stages. Opportunity index `k` counts realised eligible opportunities; population presence or eligibility alone is not a Bernoulli trial.
+- The opportunity process is `SCENARIO_CONTROLLED_EMPIRICALLY_BOUNDED`. Observed interpurchase intervals may inform later plausibility bounds but do not identify latent opportunity waiting times.
+- The population-wide baseline is `SIMULATION_CALIBRATED_CONDITIONAL_BASELINE`: an Olist-anchored conditional baseline may be solved only after the opportunity process is frozen. A material opportunity-process change invalidates that baseline and requires recalibration. The 180-day empirical probability is not divided, annualised, hazard-converted, or treated as a daily, weekly, or per-opportunity probability.
+- Initialization uses a fixed `T0` and exactly one latest eligible row at or before `T0` per persistent `customer_unique_id`. Random row selection, ambiguous tied latest rows, duplicate identities, and post-`T0` information are prohibited.
+- History state is structural and irreversible: `first_purchase` may become `returning`, but history state does not enter the primary utility, baseline, eligibility rule, or opportunity process.
+- Delivery generation must later use a coherent joint process for estimated duration `E` and signed deviation `D`, preserving `A = E + D > 0`. Infeasible values must be rejected or handled by an approved feasibility-preserving rule; silent clamping is prohibited. A delivery outcome affects decisions only after its realization event.
+
+The Phase 4A conditional-probability helper accepts an already-realised eligible opportunity and explicit caller-supplied `alpha`, price sensitivity, delivery sensitivity, price exposure, and observable lagged delivery state. It performs no coefficient lookup, fitting, draw, scheduling, or state mutation. Missing delivery history remains explicitly unavailable even though its reference utility contribution is neutral zero.
+
+No opportunity process or conditional baseline has been calibrated. Phase 4B still requires researcher approval of the numerical `T0` and any sampling design; eligibility cooldown; opportunity-time family, parameters, and plausibility bounds; conditional-baseline solver, tolerance, seeds, repetitions, and acceptance diagnostics; the definition of a material opportunity-process change; coherent delivery-generation and feasibility handling; any eligible same-scale delivery proxy refit/range; externally justified price sensitivity assumptions; and experiment seed-count/stability rules. Phase 4A contains no complete event loop, production scenario executor, or Monte Carlo experiment runner.

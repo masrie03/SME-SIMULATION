@@ -212,4 +212,12 @@ def test_repository_semantic_configuration_loads() -> None:
     assert semantics.initialization.persistent_identity == "customer_unique_id"
     assert semantics.decision.opportunity_index_symbol == "k"
     assert semantics.decision.reporting_time_symbol == "t"
-
+def test_repository_documentation_records_phase4a_semantic_infrastructure() -> None:
+    readme = Path("README.md").read_text(encoding="utf-8")
+    assumptions = Path("docs/assumptions.md").read_text(encoding="utf-8")
+    assert "Phase 4A — formal simulation semantics infrastructure implemented" in readme
+    assert "SCENARIO_CONTROLLED_EMPIRICALLY_BOUNDED" in assumptions
+    assert "SIMULATION_CALIBRATED_CONDITIONAL_BASELINE" in assumptions
+    assert "latest eligible" in assumptions
+    assert "A = E + D > 0" in assumptions
+    assert "No opportunity process or conditional baseline has been calibrated" in assumptions

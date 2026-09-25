@@ -10,6 +10,10 @@ The project is **not a Malaysian sales prediction system**. A later phase will u
 
 ## Current status
 
+**Phase 4A — formal simulation semantics infrastructure implemented.** The repository now contains a strict semantic configuration, deterministic fixed-`T0` latest-eligible initialization, immutable customer-state and event/delivery contracts, a pure conditional-decision calculation, keyed random streams, and synthetic trace-verification scaffolding. Weekly boundaries are reporting intervals only; eligibility, opportunity realization, and conditional purchase decisions remain separate.
+
+Phase 4A does **not** implement an opportunity distribution or calibration, conditional-baseline calibration, a delivery generator or refit, numerical behavioural coefficients, a complete event-loop simulator, or scenario experiments. Those numerical and execution decisions remain deferred to Phase 4B or later review.
+
 **Phase 3D — Behavioural parameter evidence classification and uncertainty policy implemented.** The policy is researcher-authored rather than inferred from metrics. The population-wide Olist-proxy baseline remains `NOT_YET_SIMULATOR_READY`; price sensitivity is `SCENARIO_CONTROLLED`; signed-day delivery is `UNCERTAINTY_BOUNDED_PROXY`; and history state remains structural while its behavioural coefficient is excluded. No fitted simulator coefficient, full-data refit, parameter distribution, or simulator has been produced.
 
 **Phase 3C — Pre-specified robustness and coefficient-stability analysis implemented.** M1 remains the frozen Phase 3B anchor. Price representation, delivery representation, outcome horizon, and chronological cutoff are varied one at a time; no alternative is automatically selected. No full-data refit or simulator parameter has been produced.
