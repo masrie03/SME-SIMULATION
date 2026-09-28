@@ -207,3 +207,16 @@ All files in this section are generated and Git-ignored. They preserve Olist pro
 | `outputs/calibration/phase4b_delivery_refit.csv` | `delivery_refit_intercept`, `delivery_refit_intercept_role`, `theta_delivery_signed_days`, clustered SE/CI, population/support, convergence/warnings | The intercept is `NON_SIMULATOR_BASELINE` and is non-consumable as alpha. Only signed-days theta is simulator-relevant proxy evidence. |
 | `outputs/calibration/phase4b_delivery_uncertainty.csv` | `theta_delivery_signed_days`, `provenance`, `parameterization`, `is_distribution` | Finite same-scale signed-days sensitivity entries. No weight or probability field is present, and `is_distribution` is false. |
 | `outputs/calibration/phase4b_handoff_manifest.json` | `calibration_configuration`, `protected_input_hashes`, `opportunity_regimes`, `delivery_refit`, `reference_price`, `acceptance_flags` | Reviewable hash-bound Phase 4C handoff metadata. Every regime nests its simulator-consumable alpha under `simulation_baseline`, while the nuisance delivery intercept remains structurally separate and non-consumable. |
+
+## Phase 4C deterministic smoke outputs
+
+These generated, Git-ignored outputs describe one explicitly requested smoke run. They are not Phase 5 research comparisons and contain no fitted nuisance intercept or historical outcome label.
+
+| Artifact / record | Fields | Definition |
+| --- | --- | --- |
+| `outputs/simulation/phase4c_smoke_result.json` | run/trajectory/pairing identities, regime/cohort/protected hashes, seed, `horizon_days`, endpoint convention, canonical run metrics, queue/invariant diagnostics | Compact provenance and aggregate result for one deterministic synthetic smoke execution. |
+| `outputs/simulation/phase4c_smoke_weekly.csv` | `week_index`, `period_start_day`, `period_end_day`, `realised_opportunity_count`, `repeat_purchase_count`, `realised_delivery_count`, `opportunity_to_purchase_conversion_rate`, `purchases_per_initial_customer`, cumulative retention and purchase fields | Exactly 52 rows for `[0,7)`, …, `[357,364)`. Empty-week conversion is missing/null rather than zero. |
+| `retention_rate` | run level | Unique initialized customers with at least one simulated repeat divided by initialized customers. |
+| `opportunity_to_purchase_conversion_rate` | run and week level | Successful simulated repeats divided by realised eligible opportunities; undefined when the opportunity denominator is zero. |
+| `purchases_per_customer` | run level | Successful repeat event count divided by initialized customers; an event intensity, not retention. |
+| `pending_delivery_count_at_end` | run level | In-horizon simulated purchases whose delivery event lies at or beyond the half-open endpoint. |

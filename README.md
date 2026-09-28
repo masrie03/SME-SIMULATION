@@ -10,6 +10,10 @@ The project is **not a Malaysian sales prediction system**. A later phase will u
 
 ## Current status
 
+**Phase 4C — deterministic event-loop simulation engine implemented.** The engine uses one global deterministic min-heap, continuous day-valued event time over the half-open interval `[0, 364)`, delivery-before-opportunity ordering at identical timestamps, one live opportunity stream per customer, keyed random-number domains, and exactly 52 post-run weekly reporting bins. The primary API prepares one protected, explicitly selected opportunity regime and executes it without refitting, recalibrating, ranking regimes, or reading historical outcome labels.
+
+Phase 4C remains a smoke-verified engine implementation, not a research scenario experiment. Price sensitivity is still the approved zero-effect scenario-controlled reference; ordinary price/delivery sweeps retain their regime-specific alpha; and Phase 4D stress verification and Phase 5 experiments remain deferred.
+
 **Phase 4B — simulation calibration bridge implemented.** The approved full 52,230-customer `T0` cohort is initialized without backtracking over unresolved purchases; a delivery-only ordinary-MLE proxy is fitted with customer-clustered inference; and a separate conditional alpha is calibrated and independently verified for each of four researcher-approved opportunity assumptions. The fitted delivery-regression intercept is explicitly `NON_SIMULATOR_BASELINE` and never supplies alpha.
 
 The opportunity configurations are declared assumptions, not empirically estimated opportunity processes, and none is ranked or selected automatically. Price sensitivity remains the zero-effect scenario-controlled reference; the finite signed-days delivery set is unweighted and is not a probability distribution. Phase 4B does **not** implement the Phase 4C event loop, delivery scenario experiments, a nonzero price sensitivity, or Phase 5 experiments.
@@ -80,6 +84,16 @@ python -m sme_sim.data.audit
 The command never downloads or changes source files. It requires the customers, orders, and order-items CSVs, recognizes six optional Olist files, and writes `outputs/reports/olist_data_audit.md` by default.
 
 Phase 1A outputs are descriptive source-data diagnostics only. They do not establish a final repeat-purchase outcome or any calibration, simulation, Malaysian prediction, or validation result.
+
+## Run the Phase 4C deterministic smoke check
+
+Choose one approved opportunity member explicitly; the command performs one tiny synthetic smoke execution while hash-verifying the protected Phase 4A/4B/3D inputs before and after:
+
+```powershell
+python -m sme_sim.simulation.engine_runner --synthetic-smoke --opportunity-registry-id shifted_c7_m30 --seed 43001
+```
+
+The generated JSON and weekly CSV are Git-ignored smoke evidence. This command has no scenario-grid, calibration, refit, ranking, or Phase 5 mode.
 
 ## Run the Phase 1A.1 interpurchase diagnostic
 

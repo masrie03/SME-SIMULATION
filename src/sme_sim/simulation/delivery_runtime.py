@@ -77,7 +77,7 @@ class DeliveryScheduler:
             0,
             purchase.agent_id,
             purchase.repeat_sequence,
-            "delivery_pair",
+            f"delivery_pair:{purchase.purchase_id}",
             "common",
         )
         pair = sample_delivery_pair(

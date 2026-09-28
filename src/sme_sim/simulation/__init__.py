@@ -169,6 +169,12 @@ from sme_sim.simulation.engine_rng import (
     derive_run_identities,
 )
 from sme_sim.simulation.trace import TraceCollector, TraceContractError, TraceRecord
+from sme_sim.simulation.engine import (
+    EngineContractError,
+    PreparedSimulationRun,
+    prepare_simulation_run,
+    run_simulation,
+)
 
 __all__ = [
     "BaselinePolicyClass",
@@ -306,4 +312,8 @@ __all__ = [
     "TraceCollector",
     "TraceContractError",
     "TraceRecord",
+    "EngineContractError",
+    "PreparedSimulationRun",
+    "prepare_simulation_run",
+    "run_simulation",
 ]

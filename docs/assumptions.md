@@ -127,3 +127,16 @@ No opportunity process or conditional baseline has been calibrated at Phase 4A c
 - Reference price exposure and price scenario shift are zero, with `theta_price = 0` as a scenario-controlled assumption. This is not evidence that real-world price has no effect, and no Olist price refit is performed.
 - Phase 4B uses the historical coherent `(E,D,A)` delivery reference with `A=E+D>0`; infeasible transformed draws are rejected/resampled up to the approved 100 attempts and are never clamped.
 - No Phase 4C event loop, production scenario execution, nonzero price sensitivity, or Phase 5 experiment is implemented.
+
+## Phase 4C deterministic event-loop engine
+
+- One global min-heap is the authoritative chronological queue. Its stable key is event time, configured priority, customer ID, event sequence, and event ID; a delivery realization precedes a purchase opportunity at an identical timestamp.
+- Behavioural time is continuous in days over `[0, 364)`. The endpoint at day 364 is excluded. Reporting uses exactly 52 half-open seven-day bins and creates no decision events.
+- The population is closed. Every initialized customer has at most one live future opportunity; processing any valid opportunity schedules exactly one successor, including successors beyond the behavioral horizon.
+- Purchase probability is conditional on a realised eligible opportunity. Missing lagged delivery experience contributes neutral zero utility while remaining semantically missing, not observed on-time delivery.
+- Delivery draws retain coherent historical `(E,D,A)` pairs with `A=E+D>0`; simulated purchases can have multiple pending deliveries, and only a realized delivery updates the lagged experience available to later opportunities.
+- Run and CRN-pairing identities are deterministic hashes. Opportunity waits, purchase Bernoulli draws, delivery-reference selection, and delivery-resampling attempts are isolated keyed domains. Trace level and output settings do not enter behavioural identities or draws.
+- `retention_rate`, `opportunity_to_purchase_conversion_rate`, and `purchases_per_customer` have different denominators and are never conflated. A zero opportunity denominator produces an undefined/null conversion value.
+- Each run consumes exactly one protected, already-calibrated opportunity member and its alpha. Price/delivery sensitivity or scenario sweeps hold that alpha fixed; the engine contains no calibration, refit, ranking, or automatic member-selection path.
+- Production price sensitivity remains the Phase 3D zero-effect scenario-controlled reference. This is not evidence that real-world price has no effect.
+- Phase 4C has been exercised only through deterministic synthetic smoke verification. Phase 4D stress verification, production comparisons, and Phase 5 repeated experiments remain deferred.
