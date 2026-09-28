@@ -36,6 +36,226 @@ class InitializationSnapshot:
     provenance: InitializationProvenance
 
 
+@dataclass(frozen=True)
+class InitializationExclusion:
+    """Named exclusion reason for one customer's actual latest episode."""
+
+    customer_unique_id: object
+    episode_index: object
+    reason: str
+
+
+@dataclass(frozen=True)
+class T0PopulationAudit:
+    """Audited one-row-per-customer state available at a fixed snapshot."""
+
+    cutoff: pd.Timestamp
+    rows: pd.DataFrame
+    exclusions: pd.DataFrame
+    source_customer_count: int
+    pre_t0_customer_count: int
+
+
+@dataclass(frozen=True)
+class SnapshotTarget:
+    """Observed first-repeat target for the approved initialization cohort."""
+
+    cutoff: pd.Timestamp
+    horizon_days: int
+    population_count: int
+    repeat_customer_count: int
+    repeat_rate: float
+
+
+def derive_t0(observation_end: pd.Timestamp, horizon_days: int) -> pd.Timestamp:
+    """Derive T0 solely by subtracting the declared follow-up horizon."""
+
+    end = pd.Timestamp(observation_end)
+    if pd.isna(end) or isinstance(horizon_days, bool) or int(horizon_days) <= 0:
+        raise InitializationError("T0 requires a valid observation end and positive horizon.")
+    return end - pd.Timedelta(days=int(horizon_days))
+
+
+def audit_initialization_population(
+    episodes: pd.DataFrame,
+    features: pd.DataFrame,
+    cutoff: pd.Timestamp,
+    semantics: SimulationSemantics,
+) -> T0PopulationAudit:
+    """Audit the actual latest realised purchase at T0 without backtracking.
+
+    The latest episode is chosen by purchase time before delivery observability is
+    assessed.  Consequently, a later unresolved purchase excludes the customer
+    instead of allowing an older delivered episode to stand in as their state.
+    """
+
+    cutoff = pd.Timestamp(cutoff)
+    episode_required = {
+        "customer_unique_id",
+        "episode_index",
+        "episode_start_timestamp",
+        "episode_completion_timestamp",
+    }
+    feature_required = {
+        "customer_unique_id",
+        "episode_index",
+        "index_timestamp",
+        "primary_index_eligible",
+        "prior_episode_count",
+        "index_episode_max_delivery_difference_days",
+    }
+    _require_columns(episodes, episode_required, "episode stream")
+    _require_columns(features, feature_required, "historical features")
+    if pd.isna(cutoff):
+        raise InitializationError("Initialization cutoff T0 must be valid.")
+
+    stream = episodes.copy(deep=True)
+    stream["episode_start_timestamp"] = pd.to_datetime(
+        stream["episode_start_timestamp"], errors="raise"
+    )
+    stream["episode_completion_timestamp"] = pd.to_datetime(
+        stream["episode_completion_timestamp"], errors="coerce"
+    )
+    if stream[["customer_unique_id", "episode_index", "episode_start_timestamp"]].isna().any().any():
+        raise InitializationError("Episode identity and start timestamp must be complete.")
+    if stream.duplicated(["customer_unique_id", "episode_index"]).any():
+        raise InitializationError("Episode identity must be unique.")
+
+    pre_t0 = stream.loc[stream["episode_start_timestamp"].le(cutoff)].copy()
+    if pre_t0.empty:
+        latest = pre_t0
+    else:
+        latest_time = pre_t0.groupby("customer_unique_id", sort=False)[
+            "episode_start_timestamp"
+        ].transform("max")
+        latest = pre_t0.loc[pre_t0["episode_start_timestamp"].eq(latest_time)].copy()
+        tied = latest["customer_unique_id"].duplicated(keep=False)
+        if tied.any():
+            customers = sorted(latest.loc[tied, "customer_unique_id"].astype(str).unique())
+            raise InitializationError(
+                "ambiguous latest purchase at T0 for customer_unique_id: "
+                + ", ".join(customers)
+            )
+
+    unresolved = latest["episode_completion_timestamp"].isna() | latest[
+        "episode_completion_timestamp"
+    ].gt(cutoff)
+    exclusions = latest.loc[
+        unresolved,
+        ["customer_unique_id", "episode_index", "episode_start_timestamp", "episode_completion_timestamp"],
+    ].copy()
+    exclusions["reason"] = "latest_pre_t0_delivery_unresolved"
+
+    resolved = latest.loc[~unresolved].copy()
+    feature_source = features.copy(deep=True)
+    feature_source["index_timestamp"] = pd.to_datetime(
+        feature_source["index_timestamp"], errors="coerce"
+    )
+    if feature_source.duplicated(["customer_unique_id", "episode_index"]).any():
+        raise InitializationError("Historical feature episode identity must be unique.")
+    joined = resolved.merge(
+        feature_source,
+        on=["customer_unique_id", "episode_index"],
+        how="left",
+        validate="one_to_one",
+        suffixes=("", "_feature"),
+        indicator=True,
+    )
+    valid = (
+        joined["_merge"].eq("both")
+        & joined["index_timestamp"].notna()
+        & joined["index_timestamp"].le(cutoff)
+        & joined["primary_index_eligible"].eq(True)  # noqa: E712
+    )
+    missing_state = joined.loc[
+        ~valid,
+        ["customer_unique_id", "episode_index", "episode_start_timestamp", "episode_completion_timestamp"],
+    ].copy()
+    missing_state["reason"] = "latest_pre_t0_required_state_unavailable"
+    exclusions = pd.concat([exclusions, missing_state], ignore_index=True)
+
+    rows = joined.loc[valid].drop(columns="_merge").copy()
+    rows = rows.sort_values(["customer_unique_id", "episode_index"], kind="mergesort").reset_index(drop=True)
+    exclusions = exclusions.sort_values(
+        ["customer_unique_id", "episode_index"], kind="mergesort"
+    ).reset_index(drop=True)
+    if rows["customer_unique_id"].duplicated().any():
+        raise InitializationError("Phase 4B initialization must have one row per customer.")
+    if not rows["index_timestamp"].le(cutoff).all():
+        raise InitializationError("Initialization state contains post-T0 information.")
+    return T0PopulationAudit(
+        cutoff=cutoff,
+        rows=rows,
+        exclusions=exclusions,
+        source_customer_count=int(stream["customer_unique_id"].nunique()),
+        pre_t0_customer_count=int(pre_t0["customer_unique_id"].nunique()),
+    )
+
+
+def build_snapshot_repeat_target(
+    audit: T0PopulationAudit,
+    episodes: pd.DataFrame,
+    horizon_days: int,
+) -> SnapshotTarget:
+    """Count initialized customers with a purchase in ``(T0, T0+H]``."""
+
+    _require_columns(episodes, {"customer_unique_id", "episode_start_timestamp"}, "episode stream")
+    starts = pd.to_datetime(episodes["episode_start_timestamp"], errors="raise")
+    end = audit.cutoff + pd.Timedelta(days=int(horizon_days))
+    population = set(audit.rows["customer_unique_id"].tolist())
+    repeated = episodes.loc[
+        episodes["customer_unique_id"].isin(population)
+        & starts.gt(audit.cutoff)
+        & starts.le(end),
+        "customer_unique_id",
+    ].nunique()
+    count = len(population)
+    return SnapshotTarget(
+        cutoff=audit.cutoff,
+        horizon_days=int(horizon_days),
+        population_count=count,
+        repeat_customer_count=int(repeated),
+        repeat_rate=float(repeated / count) if count else float("nan"),
+    )
+
+
+def materialize_initialization_records(
+    audit: T0PopulationAudit,
+    *,
+    cooldown_days: float,
+) -> pd.DataFrame:
+    """Materialize simulator-ready state only after cooldown approval."""
+
+    if isinstance(cooldown_days, bool) or not np.isfinite(cooldown_days) or cooldown_days < 0:
+        raise InitializationError("cooldown_days must be finite and non-negative.")
+    rows = audit.rows.copy(deep=True)
+    delivery = pd.to_numeric(
+        rows["index_episode_max_delivery_difference_days"], errors="coerce"
+    )
+    rows["last_purchase_time"] = pd.to_datetime(rows["episode_start_timestamp"])
+    rows["history_state"] = np.where(
+        pd.to_numeric(rows["prior_episode_count"], errors="raise").ge(1),
+        "returning",
+        "first_purchase",
+    )
+    rows["lagged_delivery_difference_days"] = delivery
+    rows["has_lagged_delivery_experience"] = delivery.notna()
+    rows["delivery_utility_input"] = delivery.fillna(0.0)
+    rows["eligibility_not_before"] = rows["last_purchase_time"] + pd.to_timedelta(
+        float(cooldown_days), unit="D"
+    )
+    rows["initially_eligible"] = rows["eligibility_not_before"].le(audit.cutoff)
+    return rows
+
+
+def _require_columns(frame: pd.DataFrame, required: set[str], label: str) -> None:
+    if not isinstance(frame, pd.DataFrame):
+        raise InitializationError(f"{label} must be a pandas DataFrame.")
+    missing = sorted(required - set(frame.columns))
+    if missing:
+        raise InitializationError(f"{label} is missing required fields: {', '.join(missing)}")
+
+
 def select_initialization_snapshot(
     frame: pd.DataFrame,
     cutoff: pd.Timestamp,
