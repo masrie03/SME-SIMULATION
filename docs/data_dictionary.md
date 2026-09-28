@@ -194,3 +194,16 @@ All four tables use the same schema:
 | Descriptive stability | `same_price_sign_as_anchor`, `same_delivery_sign_as_anchor`, `price_confidence_interval_includes_zero`, `delivery_confidence_interval_includes_zero` | Non-ranking descriptors relative to frozen M1. Coefficients with incompatible units are not averaged or compared as though magnitudes were commensurate. |
 
 Positive `calibration_difference` means the mean predicted probability exceeds observed prevalence. The associated Markdown report is `outputs/reports/olist_phase3c_robustness_analysis.md`. No generated Phase 3C table is a final simulator-coefficient artifact.
+
+## Phase 4B simulation-calibration bridge artifacts
+
+All files in this section are generated and Git-ignored. They preserve Olist proxy-calibration provenance and do not constitute a Phase 4C simulator.
+
+| Artifact | Key fields | Definition |
+| --- | --- | --- |
+| `data/processed/olist_simulation_initialization.csv` | `customer_unique_id`, `episode_index`, `last_purchase_time`, `history_state`, `lagged_delivery_difference_days`, `has_lagged_delivery_experience`, `delivery_utility_input`, regime-specific `eligibility_not_before__*`/`initially_eligible__*`, `initialization_t0`, `cohort_identity_hash` | One row per approved T0 customer. Missing delivery remains explicitly unavailable while contributing neutral zero utility; it is not relabelled as observed on-time delivery. |
+| `data/processed/olist_delivery_pair_reference.csv` | `source_order_id`, `estimated_duration_days`, `signed_deviation_days`, `actual_duration_days` | Coherent historical delivery triples satisfying `actual = estimated + signed deviation > 0`, selected using the frozen episode rule. |
+| `outputs/calibration/phase4b_baseline_calibration.csv` | opportunity registry metadata, `regime_id`, exact target, `alpha`, iterations, calibration/verification rates, seed SD/min/max/Monte Carlo interval, acceptance flags, reference conditions | One independently calibrated row per approved opportunity assumption. Opportunity values are researcher assumptions, not empirical estimates. |
+| `outputs/calibration/phase4b_delivery_refit.csv` | `delivery_refit_intercept`, `delivery_refit_intercept_role`, `theta_delivery_signed_days`, clustered SE/CI, population/support, convergence/warnings | The intercept is `NON_SIMULATOR_BASELINE` and is non-consumable as alpha. Only signed-days theta is simulator-relevant proxy evidence. |
+| `outputs/calibration/phase4b_delivery_uncertainty.csv` | `theta_delivery_signed_days`, `provenance`, `parameterization`, `is_distribution` | Finite same-scale signed-days sensitivity entries. No weight or probability field is present, and `is_distribution` is false. |
+| `outputs/calibration/phase4b_handoff_manifest.json` | `calibration_configuration`, `protected_input_hashes`, `opportunity_regimes`, `delivery_refit`, `reference_price`, `acceptance_flags` | Reviewable hash-bound Phase 4C handoff metadata. Every regime nests its simulator-consumable alpha under `simulation_baseline`, while the nuisance delivery intercept remains structurally separate and non-consumable. |

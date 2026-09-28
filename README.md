@@ -10,9 +10,11 @@ The project is **not a Malaysian sales prediction system**. A later phase will u
 
 ## Current status
 
-**Phase 4A — formal simulation semantics infrastructure implemented.** The repository now contains a strict semantic configuration, deterministic fixed-`T0` latest-eligible initialization, immutable customer-state and event/delivery contracts, a pure conditional-decision calculation, keyed random streams, and synthetic trace-verification scaffolding. Weekly boundaries are reporting intervals only; eligibility, opportunity realization, and conditional purchase decisions remain separate.
+**Phase 4B — simulation calibration bridge implemented.** The approved full 52,230-customer `T0` cohort is initialized without backtracking over unresolved purchases; a delivery-only ordinary-MLE proxy is fitted with customer-clustered inference; and a separate conditional alpha is calibrated and independently verified for each of four researcher-approved opportunity assumptions. The fitted delivery-regression intercept is explicitly `NON_SIMULATOR_BASELINE` and never supplies alpha.
 
-Phase 4A does **not** implement an opportunity distribution or calibration, conditional-baseline calibration, a delivery generator or refit, numerical behavioural coefficients, a complete event-loop simulator, or scenario experiments. Those numerical and execution decisions remain deferred to Phase 4B or later review.
+The opportunity configurations are declared assumptions, not empirically estimated opportunity processes, and none is ranked or selected automatically. Price sensitivity remains the zero-effect scenario-controlled reference; the finite signed-days delivery set is unweighted and is not a probability distribution. Phase 4B does **not** implement the Phase 4C event loop, delivery scenario experiments, a nonzero price sensitivity, or Phase 5 experiments.
+
+**Phase 4A — formal simulation semantics infrastructure implemented.** Its continuous-time contracts, keyed RNG, event ordering, and separation of eligibility, opportunity realization, and conditional purchase decisions remain frozen beneath the Phase 4B bridge.
 
 **Phase 3D — Behavioural parameter evidence classification and uncertainty policy implemented.** The policy is researcher-authored rather than inferred from metrics. The population-wide Olist-proxy baseline remains `NOT_YET_SIMULATOR_READY`; price sensitivity is `SCENARIO_CONTROLLED`; signed-day delivery is `UNCERTAINTY_BOUNDED_PROXY`; and history state remains structural while its behavioural coefficient is excluded. No fitted simulator coefficient, full-data refit, parameter distribution, or simulator has been produced.
 
@@ -58,6 +60,14 @@ python -m pip install -e ".[dev]"
 ```bash
 pytest -v
 ```
+
+## Run the approved Phase 4B calibration bridge
+
+```bash
+python -m sme_sim.simulation.calibration_runner calibrate --config configs/simulation_calibration.yaml
+```
+
+This reads the frozen Stage B snapshot evidence and approved registry, hash-protects all upstream inputs, and writes Git-ignored initialization, coherent-delivery reference, baseline calibration, delivery refit, finite uncertainty, handoff, and Markdown report artifacts. It uses the exact audited target `589 / 52,230`; verification seeds never tune alpha. The output remains Olist proxy-calibration evidence and is not a Malaysian behavioural estimate.
 
 ## Run the Phase 1A audit
 
