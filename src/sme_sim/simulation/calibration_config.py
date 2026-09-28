@@ -70,6 +70,11 @@ class ResearcherApproval:
 class T0Policy:
     rule: str
     horizon_days: int
+    approved_t0: pd.Timestamp | None
+    approved_observation_end: pd.Timestamp | None
+    expected_population_count: int | None
+    expected_repeat_count: int | None
+    expected_unresolved_exclusions: int | None
 
 
 @dataclass(frozen=True)
@@ -288,6 +293,12 @@ def _validate_config(config: SimulationCalibrationConfig) -> None:
             raise ConfigError("AUDIT_ONLY cannot contain approval or solver controls.")
         if config.delivery.maximum_resampling_attempts is not None:
             raise ConfigError("AUDIT_ONLY requires unresolved delivery resampling attempts.")
+        if any(value is not None for value in (
+            config.t0.approved_t0, config.t0.approved_observation_end,
+            config.t0.expected_population_count, config.t0.expected_repeat_count,
+            config.t0.expected_unresolved_exclusions,
+        )):
+            raise ConfigError("AUDIT_ONLY cannot freeze Stage C snapshot values.")
     else:
         if not config.opportunity_registry:
             raise ConfigError("CALIBRATION_APPROVED requires a non-empty registry.")
@@ -295,6 +306,12 @@ def _validate_config(config: SimulationCalibrationConfig) -> None:
             raise ConfigError("CALIBRATION_APPROVED requires approval and solver controls.")
         if config.delivery.maximum_resampling_attempts is None:
             raise ConfigError("CALIBRATION_APPROVED requires delivery resampling attempts.")
+        if any(value is None for value in (
+            config.t0.approved_t0, config.t0.approved_observation_end,
+            config.t0.expected_population_count, config.t0.expected_repeat_count,
+            config.t0.expected_unresolved_exclusions,
+        )):
+            raise ConfigError("CALIBRATION_APPROVED requires the approved snapshot invariants.")
     if config.reference_conditions.horizon_days != config.t0.horizon_days:
         raise ConfigError("reference horizon must match the T0 horizon.")
     if config.reference_conditions.price_exposure != "baseline_no_scenario_shift":
@@ -415,10 +432,27 @@ def _parse_families(value: object) -> tuple[OpportunityFamily, ...]:
 
 
 def _parse_t0(raw: Mapping[str, object]) -> T0Policy:
-    _exact_keys(raw, {"rule", "horizon_days"}, "t0")
+    _exact_keys(raw, {
+        "rule", "horizon_days", "approved_t0", "approved_observation_end",
+        "expected_population_count", "expected_repeat_count",
+        "expected_unresolved_exclusions",
+    }, "t0")
     return T0Policy(
         rule=_string(raw["rule"], "t0.rule"),
         horizon_days=_integer(raw["horizon_days"], "t0.horizon_days", minimum=1),
+        approved_t0=_optional_timestamp(raw["approved_t0"], "t0.approved_t0"),
+        approved_observation_end=_optional_timestamp(
+            raw["approved_observation_end"], "t0.approved_observation_end"
+        ),
+        expected_population_count=_optional_integer(
+            raw["expected_population_count"], "t0.expected_population_count"
+        ),
+        expected_repeat_count=_optional_integer(
+            raw["expected_repeat_count"], "t0.expected_repeat_count"
+        ),
+        expected_unresolved_exclusions=_optional_integer(
+            raw["expected_unresolved_exclusions"], "t0.expected_unresolved_exclusions"
+        ),
     )
 
 
@@ -566,6 +600,24 @@ def _integer(value: object, context: str, *, minimum: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
         raise ConfigError(f"{context} must be an integer >= {minimum}.")
     return value
+
+
+def _optional_integer(value: object, context: str) -> int | None:
+    return None if value is None else _integer(value, context, minimum=0)
+
+
+def _optional_timestamp(value: object, context: str) -> pd.Timestamp | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError(f"{context} must be a timestamp string or null.")
+    try:
+        parsed = pd.Timestamp(value)
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(f"{context} must be a valid timestamp.") from exc
+    if pd.isna(parsed):
+        raise ConfigError(f"{context} must be a valid timestamp.")
+    return parsed
 
 
 def _finite_number(

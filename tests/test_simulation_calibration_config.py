@@ -29,6 +29,11 @@ def audit_only_mapping() -> dict[str, object]:
         "t0": {
             "rule": "latest_instant_at_or_before_observation_end_minus_horizon",
             "horizon_days": 180,
+            "approved_t0": None,
+            "approved_observation_end": None,
+            "expected_population_count": None,
+            "expected_repeat_count": None,
+            "expected_unresolved_exclusions": None,
         },
         "population": {
             "primary_scope": "full_eligible_t0_cohort",
@@ -98,6 +103,13 @@ def shifted_member() -> dict[str, object]:
 def approved_mapping() -> dict[str, object]:
     values = audit_only_mapping()
     values["stage"] = "CALIBRATION_APPROVED"
+    values["t0"].update({  # type: ignore[union-attr]
+        "approved_t0": "2018-03-02 15:00:37",
+        "approved_observation_end": "2018-08-29 15:00:37",
+        "expected_population_count": 52230,
+        "expected_repeat_count": 589,
+        "expected_unresolved_exclusions": 3677,
+    })
     values["opportunity_registry"] = [
         shifted_member(),
         {
@@ -147,6 +159,8 @@ def test_repository_config_contains_exact_approved_stage_c_registry() -> None:
     assert controls.calibration_seeds == tuple(range(41001, 41013))
     assert controls.verification_seeds == tuple(range(42001, 42021))
     assert config.delivery.maximum_resampling_attempts == 100
+    assert config.t0.approved_t0 == pd.Timestamp("2018-03-02 15:00:37")
+    assert config.t0.expected_population_count == 52230
 
 
 def test_audit_only_config_rejects_numerical_opportunity_values() -> None:
