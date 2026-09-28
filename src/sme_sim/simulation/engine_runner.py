@@ -150,7 +150,10 @@ def _synthetic_smoke_population(
             has_delivery,
         )
     smoke_handoff = replace(handoff, cohort_identity_hash=cohort_hash, population_count=len(states))
-    population = InitializedPopulation(AgentStore(states), handoff.t0, cohort_hash, len(states))
+    population = InitializedPopulation(
+        AgentStore(states), handoff.t0, cohort_hash, len(states),
+        handoff.opportunity_regime.member_id, handoff.opportunity_regime.regime_id,
+    )
     return smoke_handoff, population
 
 

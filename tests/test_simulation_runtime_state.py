@@ -5,8 +5,13 @@ import pandas as pd
 import pytest
 
 import sme_sim.simulation as simulation
-from sme_sim.simulation.handoff import load_and_validate_handoff
-from sme_sim.simulation.engine_config import load_simulation_engine_config
+from sme_sim.simulation.calibration_config import OpportunityFamily, OpportunityRole
+from sme_sim.simulation.handoff import (
+    BoundDeliverySensitivity,
+    BoundOpportunityRegime,
+    BoundPriceSensitivity,
+    ValidatedSimulationHandoff,
+)
 from sme_sim.simulation.runtime_state import (
     RuntimeInitializationError,
     initialize_population,
@@ -16,8 +21,16 @@ from sme_sim.simulation.semantics import HistoryState
 
 
 def bound():
-    config = load_simulation_engine_config("configs/simulation_engine.yaml")
-    return load_and_validate_handoff(config, __import__("pathlib").Path.cwd(), "shifted_c7_m30")
+    regime = BoundOpportunityRegime(
+        "shifted_c7_m30", OpportunityFamily.SHIFTED_EXPONENTIAL,
+        OpportunityRole.PRIMARY, 7.0, 30.0, None, "r" * 64, -6.0,
+    )
+    return ValidatedSimulationHandoff(
+        regime,
+        BoundPriceSensitivity("zero_effect", 0.0, "phase3d_scenario_controlled_reference"),
+        BoundDeliverySensitivity("central_refit", -0.003, "signed_delivery_difference_days"),
+        pd.Timestamp("2018-03-02 15:00:37"), "c" * 64, 2, {}, False,
+    )
 
 
 def frame() -> pd.DataFrame:
@@ -30,6 +43,7 @@ def frame() -> pd.DataFrame:
             "lagged_delivery_difference_days": [None, 0.0],
             "has_lagged_delivery_experience": [False, True],
             "eligibility_not_before__shifted_c7_m30": ["2018-02-27 15:00:37", "2018-03-08 15:00:37"],
+            "initially_eligible__shifted_c7_m30": [True, False],
             "initialization_t0": [handoff.t0, handoff.t0],
             "cohort_identity_hash": [handoff.cohort_identity_hash] * 2,
         }
@@ -77,3 +91,29 @@ def test_purchase_identity_is_stable_and_sensitive_to_all_identity_parts() -> No
     assert base == make_purchase_id("run-a", "agent-a", 1)
     assert len(base) == 64
     assert len({base, make_purchase_id("run-b", "agent-a", 1), make_purchase_id("run-a", "agent-b", 1), make_purchase_id("run-a", "agent-a", 2)}) == 4
+
+
+def test_initialization_rejects_regime_different_from_handoff() -> None:
+    handoff = replace(bound(), population_count=2)
+    other = replace(
+        handoff.opportunity_regime,
+        member_id="shifted_c14_m60",
+        regime_id="other-regime",
+        cooldown_days=14.0,
+        mean_wait_days=60.0,
+    )
+    altered = frame().assign(
+        eligibility_not_before__shifted_c14_m60=[
+            "2018-03-06 15:00:37", "2018-03-15 15:00:37"
+        ],
+        initially_eligible__shifted_c14_m60=[True, False],
+    )
+    with pytest.raises(RuntimeInitializationError, match="handoff"):
+        initialize_population(altered, handoff, other)
+
+
+def test_initially_eligible_flag_must_match_t0_boundary() -> None:
+    handoff = replace(bound(), population_count=2)
+    altered = frame().assign(initially_eligible__shifted_c7_m30=[False, False])
+    with pytest.raises(RuntimeInitializationError, match="initially_eligible"):
+        initialize_population(altered, handoff, handoff.opportunity_regime)

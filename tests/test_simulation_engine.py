@@ -45,7 +45,8 @@ def _prepared(*, seed: int = 7, trace_level: TraceLevel = TraceLevel.FULL):
         "c": CustomerState("c", HistoryState.RETURNING, 0, -5.0, 400.0, 0, 1.0, True),
     }
     population = InitializedPopulation(
-        AgentStore(states), handoff.t0, handoff.cohort_identity_hash, len(states)
+        AgentStore(states), handoff.t0, handoff.cohort_identity_hash, len(states),
+        regime.member_id, regime.regime_id,
     )
     config = SimulationEngineConfig(
         1, ClockConfig(364, 7, 52, "half_open"), "global_min_heap",
@@ -127,6 +128,98 @@ def test_preparation_rejects_bound_parameter_substitution() -> None:
         prepare_simulation_run(
             config=prepared.config, handoff=prepared.handoff,
             initialization=prepared.initialization,
-            delivery_reference=prepared.delivery_reference,
+            delivery_reference=pd.DataFrame(
+                [
+                    {
+                        "source_order_id": record.source_order_id,
+                        "estimated_duration_days": record.estimated_duration_days,
+                        "signed_deviation_days": record.signed_deviation_days,
+                        "actual_duration_days": record.actual_duration_days,
+                    }
+                    for record in prepared.delivery_reference
+                ]
+            ),
             scenario=bad, master_seed=prepared.master_seed,
         )
+
+
+def test_preparation_rejects_initialization_from_another_regime() -> None:
+    from dataclasses import asdict
+
+    from sme_sim.simulation.engine import EngineContractError, prepare_simulation_run
+
+    prepared = _prepared()
+    mismatched = replace(
+        prepared.initialization,
+        opportunity_registry_id="shifted_c7_m30",
+        regime_id="another-regime",
+    )
+    with pytest.raises(EngineContractError, match="initialization opportunity regime"):
+        prepare_simulation_run(
+            config=prepared.config,
+            handoff=prepared.handoff,
+            initialization=mismatched,
+            delivery_reference=pd.DataFrame(
+                [asdict(record) for record in prepared.delivery_reference]
+            ),
+            scenario=prepared.scenario,
+            master_seed=prepared.master_seed,
+        )
+
+
+def test_zero_effect_price_scenario_preserves_paired_delivery_trajectory() -> None:
+    """Changing a behaviorally inert price lever must not perturb delivery RNG."""
+
+    from dataclasses import asdict
+
+    from sme_sim.simulation.engine import prepare_simulation_run, run_simulation
+
+    baseline = _prepared(seed=23, trace_level=TraceLevel.FULL)
+    changed_scenario = replace(baseline.scenario, price_adjustment=0.2)
+    reference = (
+        baseline.delivery_reference.copy(deep=True)
+        if isinstance(baseline.delivery_reference, pd.DataFrame)
+        else pd.DataFrame([asdict(record) for record in baseline.delivery_reference])
+    )
+    changed = prepare_simulation_run(
+        config=baseline.config,
+        handoff=baseline.handoff,
+        initialization=baseline.initialization,
+        delivery_reference=reference,
+        scenario=changed_scenario,
+        master_seed=baseline.master_seed,
+        trace_level=TraceLevel.FULL,
+    )
+    first = run_simulation(baseline)
+    second = run_simulation(changed)
+    assert first.pairing_identity == second.pairing_identity
+    assert first.trajectory_identity != second.trajectory_identity
+    assert first.run_metrics == second.run_metrics
+    assert first.final_states == second.final_states
+
+
+def test_prepared_delivery_reference_is_not_publicly_mutable() -> None:
+    prepared = _prepared()
+    with pytest.raises((AttributeError, TypeError)):
+        prepared.delivery_reference.loc[0, "signed_deviation_days"] = 999.0
+
+
+def test_full_trace_contains_decision_inputs_and_delivery_linkage() -> None:
+    from sme_sim.simulation.engine import run_simulation
+
+    result = run_simulation(_prepared(seed=17, trace_level=TraceLevel.FULL))
+    opportunities = [row for row in result.trace_records if row.event_type == "purchase_opportunity"]
+    deliveries = [row for row in result.trace_records if row.event_type == "delivery_realization"]
+    assert opportunities
+    opportunity_fields = dict(opportunities[0].details)
+    assert {
+        "alpha", "theta_price", "theta_delivery", "price_exposure",
+        "delivery_state_days", "delivery_state_available", "utility",
+        "probability", "uniform_draw", "purchased", "purchase_id", "purchase_time",
+    }.issubset(opportunity_fields)
+    assert deliveries
+    delivery_fields = dict(deliveries[0].details)
+    assert {
+        "originating_purchase_id", "originating_purchase_time",
+        "signed_delivery_difference_days",
+    }.issubset(delivery_fields)

@@ -61,7 +61,7 @@ def test_output_isolation_is_checked_before_writing(tmp_path: Path) -> None:
 def test_synthetic_smoke_fixture_exercises_purchase_and_delivery_wiring() -> None:
     """Regression: a tiny fixture must still cover successful engine paths."""
 
-    from dataclasses import replace
+    from dataclasses import asdict, replace
 
     from sme_sim.simulation.decision_runtime import ScenarioInputs
     from sme_sim.simulation.engine import prepare_simulation_run, run_simulation
@@ -88,7 +88,9 @@ def test_synthetic_smoke_fixture_exercises_purchase_and_delivery_wiring() -> Non
             config=template.config,
             handoff=smoke_handoff,
             initialization=population,
-            delivery_reference=template.delivery_reference,
+            delivery_reference=pd.DataFrame(
+                [asdict(record) for record in template.delivery_reference]
+            ),
             scenario=scenario,
             master_seed=43001,
             emit_final_states=False,

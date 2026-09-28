@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import MappingProxyType
 
 import pandas as pd
@@ -36,12 +36,20 @@ class EngineContractError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class DeliveryReferenceRecord:
+    source_order_id: str
+    estimated_duration_days: float
+    signed_deviation_days: float
+    actual_duration_days: float
+
+
+@dataclass(frozen=True)
 class PreparedSimulationRun:
     config: SimulationEngineConfig
     handoff: ValidatedSimulationHandoff
     initialization: InitializedPopulation
     initial_states: tuple[CustomerState, ...]
-    delivery_reference: pd.DataFrame
+    delivery_reference: tuple[DeliveryReferenceRecord, ...]
     scenario: ScenarioInputs
     master_seed: int
     identities: RunIdentities
@@ -73,6 +81,11 @@ def prepare_simulation_run(
         raise EngineContractError("initialization cohort differs from the bound handoff")
     if initialization.t0 != handoff.t0:
         raise EngineContractError("initialization T0 differs from the bound handoff")
+    if (
+        initialization.opportunity_registry_id != handoff.opportunity_regime.member_id
+        or initialization.regime_id != handoff.opportunity_regime.regime_id
+    ):
+        raise EngineContractError("initialization opportunity regime differs from handoff")
     if scenario.price_sensitivity != handoff.price_sensitivity:
         raise EngineContractError("price sensitivity differs from the protected handoff")
     if scenario.delivery_sensitivity != handoff.delivery_sensitivity:
@@ -130,12 +143,25 @@ def prepare_simulation_run(
         debug_agent_ids=debug_agent_ids,
     )
     states = tuple(state for _, state in sorted(initialization.agents.items()))
+    records = tuple(
+        DeliveryReferenceRecord(
+            source_order_id=str(row.source_order_id),
+            estimated_duration_days=float(row.estimated_duration_days),
+            signed_deviation_days=float(row.signed_deviation_days),
+            actual_duration_days=float(row.actual_duration_days),
+        )
+        for row in delivery_reference.sort_values("source_order_id", kind="mergesort").itertuples(index=False)
+    )
+    protected_handoff = replace(
+        handoff,
+        protected_hashes=MappingProxyType(dict(handoff.protected_hashes)),
+    )
     return PreparedSimulationRun(
         config=config,
-        handoff=handoff,
+        handoff=protected_handoff,
         initialization=initialization,
         initial_states=states,
-        delivery_reference=delivery_reference.copy(deep=True),
+        delivery_reference=records,
         scenario=scenario,
         master_seed=master_seed,
         identities=identities,
@@ -171,7 +197,17 @@ def run_simulation(prepared: PreparedSimulationRun) -> SimulationResult:
         scenario_scope=prepared.identities.pairing_identity,
     )
     delivery = DeliveryScheduler(
-        prepared.delivery_reference,
+        pd.DataFrame(
+            [
+                {
+                    "source_order_id": record.source_order_id,
+                    "estimated_duration_days": record.estimated_duration_days,
+                    "signed_deviation_days": record.signed_deviation_days,
+                    "actual_duration_days": record.actual_duration_days,
+                }
+                for record in prepared.delivery_reference
+            ]
+        ),
         prepared.priorities,
         prepared.identities.pairing_identity,
         pending,
@@ -200,7 +236,14 @@ def run_simulation(prepared: PreparedSimulationRun) -> SimulationResult:
                     event.payload["signed_delivery_difference_days"]
                 ),
             )
-            trace.record(_trace_record(event, (("realized", True),)))
+            trace.record(_trace_record(event, (
+                ("realized", True),
+                ("originating_purchase_id", event.originating_purchase_id),
+                ("originating_purchase_time", event.originating_purchase_time),
+                ("signed_delivery_difference_days", event.payload["signed_delivery_difference_days"]),
+                ("estimated_duration_days", event.payload["estimated_duration_days"]),
+                ("actual_duration_days", event.payload["actual_duration_days"]),
+            )))
         elif event.event_type is EventType.PURCHASE_OPPORTUNITY:
             queue.clear_live_opportunity(event)
             outcome = process_opportunity_event(
@@ -230,7 +273,20 @@ def run_simulation(prepared: PreparedSimulationRun) -> SimulationResult:
             trace.record(
                 _trace_record(
                     event,
-                    (("purchased", outcome.purchased), ("probability", outcome.decision.probability)),
+                    (
+                        ("alpha", prepared.handoff.opportunity_regime.alpha),
+                        ("theta_price", prepared.scenario.price_sensitivity.theta_price),
+                        ("theta_delivery", prepared.scenario.delivery_sensitivity.theta_delivery),
+                        ("price_exposure", outcome.decision.inputs.price_exposure),
+                        ("delivery_state_days", outcome.decision.inputs.delivery_state_days),
+                        ("delivery_state_available", outcome.decision.inputs.delivery_state_available),
+                        ("utility", outcome.decision.utility),
+                        ("probability", outcome.decision.probability),
+                        ("uniform_draw", outcome.uniform_draw),
+                        ("purchased", outcome.purchased),
+                        ("purchase_id", None if outcome.purchase is None else outcome.purchase.purchase_id),
+                        ("purchase_time", None if outcome.purchase is None else outcome.purchase.purchase_time),
+                    ),
                 )
             )
         else:  # pragma: no cover - queue rejects other production event types
@@ -242,7 +298,7 @@ def run_simulation(prepared: PreparedSimulationRun) -> SimulationResult:
     diagnostics = SimulationDiagnostics(
         processed_event_count=processed,
         maximum_queue_size=maximum_queue_size,
-        rejected_delivery_draw_count=0,
+        rejected_delivery_draw_count=delivery.rejected_draw_count,
         invariant_checks=(
             "closed_population_conserved",
             "weekly_and_run_totals_reconcile",

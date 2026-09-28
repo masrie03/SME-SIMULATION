@@ -95,6 +95,8 @@ def load_and_validate_handoff(
     config: SimulationEngineConfig,
     repository_root: Path,
     opportunity_registry_id: str,
+    *,
+    delivery_sensitivity_provenance: str = "central_refit",
 ) -> ValidatedSimulationHandoff:
     if opportunity_registry_id not in config.approved_opportunity_registry_ids:
         raise HandoffValidationError(f"unknown opportunity registry: {opportunity_registry_id}")
@@ -131,7 +133,19 @@ def load_and_validate_handoff(
         raise HandoffValidationError("nuisance delivery intercept cannot be simulator-consumable")
     theta_delivery = _finite(delivery.get("theta_delivery_signed_days"), "theta_delivery")
     uncertainty_path = _resolve(repository_root, config.protected_inputs["delivery_uncertainty"].path)
-    uncertainty = pd.read_csv(uncertainty_path)
+    uncertainty = pd.read_csv(uncertainty_path, float_precision="round_trip")
+    approved_delivery_entries = {
+        "central_refit", "clustered_ci_lower", "clustered_ci_upper",
+        "T10", "T15", "T20", "T25", "zero_effect",
+    }
+    if delivery_sensitivity_provenance not in approved_delivery_entries:
+        raise HandoffValidationError("delivery sensitivity provenance is not approved")
+    if set(uncertainty["provenance"].astype(str)) != approved_delivery_entries:
+        raise HandoffValidationError("protected delivery sensitivity registry differs from approval")
+    if not uncertainty["parameterization"].eq("signed_delivery_difference_days").all():
+        raise HandoffValidationError("delivery sensitivity parameterization is incompatible")
+    if "is_distribution" not in uncertainty or uncertainty["is_distribution"].astype(bool).any():
+        raise HandoffValidationError("delivery sensitivity registry cannot be a distribution")
     central = uncertainty.loc[uncertainty["provenance"].eq("central_refit")]
     if len(central) != 1 or not math.isclose(
         float(central.iloc[0]["theta_delivery_signed_days"]),
@@ -140,6 +154,14 @@ def load_and_validate_handoff(
         abs_tol=1e-15,
     ):
         raise HandoffValidationError("central delivery sensitivity does not match named uncertainty entry")
+    selected = uncertainty.loc[
+        uncertainty["provenance"].eq(delivery_sensitivity_provenance)
+    ]
+    if len(selected) != 1:
+        raise HandoffValidationError("delivery sensitivity provenance must match exactly once")
+    selected_theta = _finite(
+        selected.iloc[0]["theta_delivery_signed_days"], "selected theta_delivery"
+    )
     t0 = pd.Timestamp(manifest["calibration_configuration"]["t0"])
     expected_regime_id = build_calibration_regime_id(
         config=calibration,
@@ -175,7 +197,9 @@ def load_and_validate_handoff(
             config.price_sensitivity.provenance,
         ),
         delivery_sensitivity=BoundDeliverySensitivity(
-            "central_refit", theta_delivery, "signed_delivery_difference_days"
+            delivery_sensitivity_provenance,
+            selected_theta,
+            "signed_delivery_difference_days",
         ),
         t0=t0,
         cohort_identity_hash=str(record["cohort_identity_hash"]),

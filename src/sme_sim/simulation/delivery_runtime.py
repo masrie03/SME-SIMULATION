@@ -59,6 +59,7 @@ class DeliveryScheduler:
         self.run_identity = run_identity
         self.pending = pending
         self.maximum_resampling_attempts = maximum_resampling_attempts
+        self.rejected_draw_count = 0
 
     def schedule(
         self,
@@ -77,7 +78,7 @@ class DeliveryScheduler:
             0,
             purchase.agent_id,
             purchase.repeat_sequence,
-            f"delivery_pair:{purchase.purchase_id}",
+            f"delivery_pair:{purchase.agent_id}:{purchase.repeat_sequence}",
             "common",
         )
         pair = sample_delivery_pair(
@@ -85,6 +86,7 @@ class DeliveryScheduler:
             key,
             signed_day_shift=signed_day_shift,
             max_attempts=self.maximum_resampling_attempts,
+            on_rejection=self._record_rejection,
         )
         plan = build_delivery_plan(
             purchase.purchase_time,
@@ -110,6 +112,9 @@ class DeliveryScheduler:
         )
         self.pending.register(event)
         return event
+
+    def _record_rejection(self) -> None:
+        self.rejected_draw_count += 1
 
 
 def schedule_delivery_for_purchase(

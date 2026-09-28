@@ -54,6 +54,7 @@ def test_infeasible_delivery_resamples_then_fails_without_clamping() -> None:
     scheduler = DeliveryScheduler(invalid, PRIORITIES, "b" * 64, PendingDeliveryRegistry(), maximum_resampling_attempts=2)
     with pytest.raises(DeliveryTransformationError, match="2 rejected attempts"):
         scheduler.schedule(purchase(1), signed_day_shift=-1.0)
+    assert scheduler.rejected_draw_count == 2
 
 
 def test_multiple_pending_deliveries_do_not_leak_before_realization() -> None:

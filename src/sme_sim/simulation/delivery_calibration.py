@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -170,6 +171,7 @@ def sample_delivery_pair(
     *,
     signed_day_shift: float = 0.0,
     max_attempts: int = 1,
+    on_rejection: Callable[[], None] | None = None,
 ) -> DeliveryPair:
     """Sample whole historical pairs and deterministically resample if transformed invalid."""
 
@@ -195,6 +197,8 @@ def sample_delivery_pair(
             return transform_delivery_pair(pair, signed_day_shift=signed_day_shift)
         except DeliveryTransformationError:
             rejected += 1
+            if on_rejection is not None:
+                on_rejection()
     raise DeliveryTransformationError(
         f"Delivery transformation exhausted after {rejected} rejected attempts; no value was clamped."
     )

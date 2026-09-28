@@ -57,6 +57,8 @@ class InitializedPopulation:
     t0: pd.Timestamp
     cohort_identity_hash: str
     population_count: int
+    opportunity_registry_id: str
+    regime_id: str
 
 
 def initialize_population(
@@ -64,11 +66,14 @@ def initialize_population(
     handoff: ValidatedSimulationHandoff,
     regime: BoundOpportunityRegime,
 ) -> InitializedPopulation:
+    if regime != handoff.opportunity_regime:
+        raise RuntimeInitializationError("initialization regime differs from handoff")
     eligibility = f"eligibility_not_before__{regime.member_id}"
+    initially_eligible = f"initially_eligible__{regime.member_id}"
     required = {
         "customer_unique_id", "last_purchase_time", "history_state",
         "lagged_delivery_difference_days", "has_lagged_delivery_experience",
-        eligibility, "initialization_t0", "cohort_identity_hash",
+        eligibility, initially_eligible, "initialization_t0", "cohort_identity_hash",
     }
     missing = sorted(required - set(frame.columns))
     if missing:
@@ -95,6 +100,11 @@ def initialize_population(
             raise RuntimeInitializationError("last_purchase_time cannot be missing or after T0")
         if pd.isna(eligibility_timestamp) or eligibility_timestamp < last_timestamp:
             raise RuntimeInitializationError("eligibility boundary is invalid")
+        raw_initially_eligible = getattr(row, initially_eligible)
+        if not isinstance(raw_initially_eligible, bool):
+            raise RuntimeInitializationError("initially_eligible must be boolean")
+        if raw_initially_eligible != bool(eligibility_timestamp <= handoff.t0):
+            raise RuntimeInitializationError("initially_eligible disagrees with T0 boundary")
         try:
             history = HistoryState(str(getattr(row, "history_state")))
         except ValueError as exc:
@@ -116,7 +126,10 @@ def initialize_population(
             lagged_delivery_difference_days=None if delivery_missing else float(raw_delivery),
             has_lagged_delivery_experience=has_delivery,
         )
-    return InitializedPopulation(AgentStore(states), handoff.t0, handoff.cohort_identity_hash, len(states))
+    return InitializedPopulation(
+        AgentStore(states), handoff.t0, handoff.cohort_identity_hash, len(states),
+        regime.member_id, regime.regime_id,
+    )
 
 
 def make_purchase_id(run_identity: str, agent_id: str, repeat_sequence: int) -> str:
