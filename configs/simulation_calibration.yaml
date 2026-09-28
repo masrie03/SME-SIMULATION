@@ -1,0 +1,55 @@
+schema_version: 1
+stage: AUDIT_ONLY
+
+t0:
+  rule: latest_instant_at_or_before_observation_end_minus_horizon
+  horizon_days: 180
+
+population:
+  primary_scope: full_eligible_t0_cohort
+  subset_requires_researcher_review: true
+  unresolved_latest_purchase_policy: exclude_without_backtracking
+
+permitted_opportunity_families:
+  - shifted_exponential
+  - deterministic_periodic
+
+opportunity_registry: []
+researcher_approval: null
+solver_controls: null
+
+reference_conditions:
+  price_exposure: baseline_no_scenario_shift
+  delivery_process: empirical_coherent_pair
+  delivery_sensitivity: central_signed_days_proxy_pending
+  horizon_days: 180
+  missing_delivery_contribution: zero_with_missing_indicator
+
+delivery:
+  pair_rule: max_signed_deviation_constituent
+  scenario_transform: additive_signed_days_reject_resample
+  refit_formula: repeat_within_180d ~ intercept + signed_delivery_difference_days
+  refit_intercept_simulator_consumable: false
+  uncertainty_representation: finite_named_signed_days_set
+
+price:
+  behavioural_status: SCENARIO_CONTROLLED
+  reference_sensitivity: zero_effect
+  input_transformation: log1p_proportional_change
+  empirical_refit_permitted: false
+
+protected_inputs:
+  temporal_index: data/processed/olist_temporal_index.csv
+  historical_features: data/processed/olist_historical_feature_foundation.csv
+  phase3c_temporal: outputs/calibration/phase3c_temporal_robustness.csv
+  phase3d_policy: configs/behavioural_parameter_policy.yaml
+  phase4a_semantics: configs/simulation_semantics.yaml
+
+outputs:
+  t0_audit: outputs/calibration/phase4b_t0_audit.csv
+  opportunity_candidates: outputs/calibration/phase4b_opportunity_candidates.csv
+  draft_report: outputs/reports/olist_phase4b_simulation_calibration.md
+  baseline_calibration: outputs/calibration/phase4b_baseline_calibration.csv
+  delivery_refit: outputs/calibration/phase4b_delivery_refit.csv
+  delivery_uncertainty: outputs/calibration/phase4b_delivery_uncertainty.csv
+  handoff_manifest: outputs/calibration/phase4b_handoff_manifest.json
