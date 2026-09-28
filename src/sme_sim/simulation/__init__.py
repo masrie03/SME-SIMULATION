@@ -148,6 +148,13 @@ from sme_sim.simulation.decision_runtime import (
     ScenarioInputs,
     process_opportunity_event,
 )
+from sme_sim.simulation.delivery_runtime import (
+    DeliveryScheduler,
+    PendingDeliveryError,
+    PendingDeliveryRegistry,
+    realize_delivery_event,
+    schedule_delivery_for_purchase,
+)
 
 __all__ = [
     "BaselinePolicyClass",
@@ -267,4 +274,9 @@ __all__ = [
     "OpportunityOutcome",
     "ScenarioInputs",
     "process_opportunity_event",
+    "DeliveryScheduler",
+    "PendingDeliveryError",
+    "PendingDeliveryRegistry",
+    "realize_delivery_event",
+    "schedule_delivery_for_purchase",
 ]
