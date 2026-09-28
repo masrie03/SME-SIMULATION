@@ -30,7 +30,7 @@ def _shifted() -> OpportunityMember:
 def _periodic() -> OpportunityMember:
     return OpportunityMember(
         "periodic-a", OpportunityFamily.DETERMINISTIC_PERIODIC,
-        OpportunityRole.SENSITIVITY, 14.0, None, 21.0,
+        OpportunityRole.STRUCTURAL_SENSITIVITY, 14.0, None, 21.0,
     )
 
 

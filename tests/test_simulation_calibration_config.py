@@ -11,6 +11,7 @@ from sme_sim.simulation.calibration_config import (
     CalibrationApprovalError,
     CalibrationStage,
     OpportunityFamily,
+    OpportunityRole,
     SimulationCalibrationConfig,
     build_calibration_regime_id,
     load_simulation_calibration_config,
@@ -54,6 +55,7 @@ def audit_only_mapping() -> dict[str, object]:
             "refit_formula": "repeat_within_180d ~ intercept + signed_delivery_difference_days",
             "refit_intercept_simulator_consumable": False,
             "uncertainty_representation": "finite_named_signed_days_set",
+            "maximum_resampling_attempts": None,
         },
         "price": {
             "behavioural_status": "SCENARIO_CONTROLLED",
@@ -76,6 +78,8 @@ def audit_only_mapping() -> dict[str, object]:
             "delivery_refit": "outputs/calibration/phase4b_delivery_refit.csv",
             "delivery_uncertainty": "outputs/calibration/phase4b_delivery_uncertainty.csv",
             "handoff_manifest": "outputs/calibration/phase4b_handoff_manifest.json",
+            "initialization": "data/processed/olist_simulation_initialization.csv",
+            "delivery_reference": "data/processed/olist_delivery_pair_reference.csv",
         },
     }
 
@@ -84,7 +88,7 @@ def shifted_member() -> dict[str, object]:
     return {
         "member_id": "primary_shifted",
         "family": "shifted_exponential",
-        "role": "primary",
+        "role": "PRIMARY",
         "cooldown_days": 7.0,
         "mean_wait_days": 30.0,
         "interval_days": None,
@@ -99,7 +103,7 @@ def approved_mapping() -> dict[str, object]:
         {
             "member_id": "periodic_sensitivity",
             "family": "deterministic_periodic",
-            "role": "sensitivity",
+            "role": "STRUCTURAL_SENSITIVITY",
             "cooldown_days": 7.0,
             "mean_wait_days": None,
             "interval_days": 45.0,
@@ -120,15 +124,29 @@ def approved_mapping() -> dict[str, object]:
         "calibration_seeds": [1, 2],
         "verification_seeds": [3, 4],
     }
+    values["delivery"]["maximum_resampling_attempts"] = 100  # type: ignore[index]
+    values["reference_conditions"]["delivery_sensitivity"] = "final_central_signed_days_proxy"  # type: ignore[index]
     return values
 
 
-def test_repository_config_is_audit_only_with_empty_registry() -> None:
+def test_repository_config_contains_exact_approved_stage_c_registry() -> None:
     config = load_simulation_calibration_config(CONFIG_PATH)
-    assert config.stage is CalibrationStage.AUDIT_ONLY
-    assert config.opportunity_registry == ()
-    assert config.researcher_approval is None
-    assert config.solver_controls is None
+    assert config.stage is CalibrationStage.CALIBRATION_APPROVED
+    assert [member.member_id for member in config.opportunity_registry] == [
+        "shifted_c7_m30", "shifted_c14_m60", "periodic_c7_i30", "periodic_c14_i60"
+    ]
+    assert [member.role for member in config.opportunity_registry] == [
+        OpportunityRole.PRIMARY,
+        OpportunityRole.OPPORTUNITY_SENSITIVITY,
+        OpportunityRole.STRUCTURAL_SENSITIVITY,
+        OpportunityRole.STRUCTURAL_SENSITIVITY,
+    ]
+    controls = config.solver_controls
+    assert controls is not None
+    assert (controls.alpha_lower, controls.alpha_upper) == (-12.0, -2.0)
+    assert controls.calibration_seeds == tuple(range(41001, 41013))
+    assert controls.verification_seeds == tuple(range(42001, 42021))
+    assert config.delivery.maximum_resampling_attempts == 100
 
 
 def test_audit_only_config_rejects_numerical_opportunity_values() -> None:
@@ -213,6 +231,8 @@ def test_regime_identity_tracks_reference_regime_not_sweep_values() -> None:
         cohort_identity_hash="cohort-a",
         opportunity_member=member,
         reference_conditions=config.reference_conditions,
+        delivery_sensitivity_value=-0.01,
+        calibration_seeds=config.solver_controls.calibration_seeds,  # type: ignore[union-attr]
     )
     second = build_calibration_regime_id(
         config=config,
@@ -220,6 +240,8 @@ def test_regime_identity_tracks_reference_regime_not_sweep_values() -> None:
         cohort_identity_hash="cohort-a",
         opportunity_member=member,
         reference_conditions=config.reference_conditions,
+        delivery_sensitivity_value=-0.01,
+        calibration_seeds=config.solver_controls.calibration_seeds,  # type: ignore[union-attr]
     )
     assert first == second
     assert len(first) == 64

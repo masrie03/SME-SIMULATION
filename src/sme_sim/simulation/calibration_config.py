@@ -32,8 +32,9 @@ class OpportunityFamily(str, Enum):
 
 
 class OpportunityRole(str, Enum):
-    PRIMARY = "primary"
-    SENSITIVITY = "sensitivity"
+    PRIMARY = "PRIMARY"
+    OPPORTUNITY_SENSITIVITY = "OPPORTUNITY_SENSITIVITY"
+    STRUCTURAL_SENSITIVITY = "STRUCTURAL_SENSITIVITY"
 
 
 @dataclass(frozen=True)
@@ -94,6 +95,7 @@ class DeliveryPolicy:
     refit_formula: str
     refit_intercept_simulator_consumable: bool
     uncertainty_representation: str
+    maximum_resampling_attempts: int | None
 
 
 @dataclass(frozen=True)
@@ -234,18 +236,26 @@ def build_calibration_regime_id(
     cohort_identity_hash: str,
     opportunity_member: OpportunityMember,
     reference_conditions: ReferenceConditions,
+    delivery_sensitivity_value: float,
+    calibration_seeds: tuple[int, ...],
 ) -> str:
     timestamp = pd.Timestamp(t0)
     if pd.isna(timestamp):
         raise ValueError("t0 must be a valid timestamp.")
     if not isinstance(cohort_identity_hash, str) or not cohort_identity_hash:
         raise ValueError("cohort_identity_hash must be non-empty.")
+    if not math.isfinite(delivery_sensitivity_value):
+        raise ValueError("delivery_sensitivity_value must be finite.")
+    if not calibration_seeds or any(isinstance(seed, bool) or not isinstance(seed, int) for seed in calibration_seeds):
+        raise ValueError("calibration_seeds must be a non-empty integer tuple.")
     payload = {
         "schema_version": config.schema_version,
         "t0": timestamp.isoformat(),
         "cohort_identity_hash": cohort_identity_hash,
         "opportunity_member": _jsonable_dataclass(opportunity_member),
         "reference_conditions": _jsonable_dataclass(reference_conditions),
+        "delivery_sensitivity_value": float(delivery_sensitivity_value),
+        "calibration_seeds": list(calibration_seeds),
         "horizon_days": config.t0.horizon_days,
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
@@ -276,11 +286,15 @@ def _validate_config(config: SimulationCalibrationConfig) -> None:
             raise ConfigError("AUDIT_ONLY requires an empty opportunity_registry.")
         if config.researcher_approval is not None or config.solver_controls is not None:
             raise ConfigError("AUDIT_ONLY cannot contain approval or solver controls.")
+        if config.delivery.maximum_resampling_attempts is not None:
+            raise ConfigError("AUDIT_ONLY requires unresolved delivery resampling attempts.")
     else:
         if not config.opportunity_registry:
             raise ConfigError("CALIBRATION_APPROVED requires a non-empty registry.")
         if config.researcher_approval is None or config.solver_controls is None:
             raise ConfigError("CALIBRATION_APPROVED requires approval and solver controls.")
+        if config.delivery.maximum_resampling_attempts is None:
+            raise ConfigError("CALIBRATION_APPROVED requires delivery resampling attempts.")
     if config.reference_conditions.horizon_days != config.t0.horizon_days:
         raise ConfigError("reference horizon must match the T0 horizon.")
     if config.reference_conditions.price_exposure != "baseline_no_scenario_shift":
@@ -461,6 +475,7 @@ def _parse_delivery(raw: Mapping[str, object]) -> DeliveryPolicy:
         "refit_formula",
         "refit_intercept_simulator_consumable",
         "uncertainty_representation",
+        "maximum_resampling_attempts",
     }
     _exact_keys(raw, expected, "delivery")
     return DeliveryPolicy(
@@ -473,6 +488,15 @@ def _parse_delivery(raw: Mapping[str, object]) -> DeliveryPolicy:
         ),
         uncertainty_representation=_string(
             raw["uncertainty_representation"], "delivery.uncertainty_representation"
+        ),
+        maximum_resampling_attempts=(
+            None
+            if raw["maximum_resampling_attempts"] is None
+            else _integer(
+                raw["maximum_resampling_attempts"],
+                "delivery.maximum_resampling_attempts",
+                minimum=1,
+            )
         ),
     )
 

@@ -25,7 +25,7 @@ from sme_sim.simulation.calibration_config import (
 
 
 def _member() -> OpportunityMember:
-    return OpportunityMember("periodic", OpportunityFamily.DETERMINISTIC_PERIODIC, OpportunityRole.SENSITIVITY, 0.0, None, 10.0)
+    return OpportunityMember("periodic", OpportunityFamily.DETERMINISTIC_PERIODIC, OpportunityRole.STRUCTURAL_SENSITIVITY, 0.0, None, 10.0)
 
 
 def _cohort() -> pd.DataFrame:
