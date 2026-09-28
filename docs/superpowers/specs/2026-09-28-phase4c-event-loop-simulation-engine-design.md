@@ -245,17 +245,29 @@ At one timestamp the engine therefore:
 11. records compact outputs or optional trace; and
 12. updates reporting aggregates without creating a behavioural event.
 
-For multiple deliveries for one agent at the same time, ascending originating simulated-purchase sequence is the deterministic tie-break. The last processed realization is the lagged state available to opportunities at that timestamp. A delivery created by an opportunity always has strictly positive duration and cannot realize at its purchase timestamp.
+For multiple deliveries for one agent at the same time, ascending originating simulated-purchase sequence and then stable purchase identity are the deterministic tie-breaks. The engine must not depend on heap insertion order, Python object identity, dictionary order, or queue-construction order. After every same-time delivery for that customer has executed, the final deterministic realization supplies `lagged_delivery_difference_days`, and `has_lagged_delivery_experience` is true. Only then may an opportunity at that timestamp read the lagged state. A delivery created by an opportunity always has strictly positive duration and cannot realize at its purchase timestamp.
 
 ## 11. Opportunity scheduling semantics
 
-### 11.1 One-live-event invariant
+### 11.1 Calibration-engine semantic equivalence
+
+The production scheduler must preserve the exact renewal semantics under which each Phase 4B alpha was calibrated. Conceptual similarity or independently reimplementing the same-looking formula is insufficient.
+
+The Phase 4B `draw_next_opportunity_time` contract and its underlying approved wait-generation logic are the shared authority. Phase 4C should extract or reuse a common low-level wait primitive from `sme_sim.simulation.opportunity` so both the Phase 4B reference evaluator and production scheduler call the same implementation. A production wrapper may translate between timestamps and days-from-T0, but it cannot change the draw key, inverse-CDF calculation, strict-positive wait rule, periodic interval, or renewal base.
+
+The optimized prepared Phase 4B evaluator remains a calibration-only common-random-number implementation. Phase 4C does not copy its cohort-vectorized storage pattern into the agent engine. Event-level parity is established against the approved Phase 4B reference scheduling path and shared primitive.
+
+Parity tests must cover `shifted_c7_m30`, `shifted_c14_m60`, `periodic_c7_i30`, and `periodic_c14_i60`. Given the same registry, parameters, agent identity, seed, draw domain, sequence, start time, eligibility boundary, and comparison horizon, the Phase 4B reference loop and Phase 4C scheduler must generate exactly equal opportunity timestamps and equivalent renewal sequences. A mismatch is a hard failure because alpha is regime-bound to that process.
+
+Horizon admission is a separate consumer rule. Phase 4B retains its frozen 180-day calibration-target convention; Phase 4C uses the half-open 364-day experiment interval in Section 17. Parity tests compare the generated renewal sequence before phase-specific endpoint filtering and additionally compare admitted sequences on fixtures with no event exactly at the endpoint. This explicit separation preserves the prior calibration result while preventing schedule-formula drift.
+
+### 11.2 One-live-event invariant
 
 Each agent has at most one live next-opportunity event. The engine-owned live-event map must match the queued event identity. On pop, the live identity is cleared before the event is processed; exactly one successor is then scheduled if its time is representable, even when it falls after the horizon.
 
 Stale, duplicated, or overlapping opportunity streams are hard failures.
 
-### 11.2 Initial opportunity
+### 11.3 Initial opportunity
 
 Let:
 
@@ -270,14 +282,14 @@ The first opportunity is:
 
 The added wait is strictly positive. This reproduces the approved Phase 4B first-repeat timing rule.
 
-### 11.3 Successor after no purchase
+### 11.4 Successor after no purchase
 
 A failed opportunity does not reset the purchase cooldown. The successor renewal starts at the current opportunity time:
 
 - shifted exponential: `next_time = current_opportunity_time + Exp(mean_wait)`;
 - periodic: `next_time = current_opportunity_time + interval`.
 
-### 11.4 Successor after purchase
+### 11.5 Successor after purchase
 
 A successful opportunity resets purchase eligibility:
 
@@ -292,7 +304,7 @@ The successor then uses the same opportunity family after that boundary:
 
 Thus every realized opportunity produces one successor stream, while purchase alone inserts the approved cooldown before the next renewal wait. Cooldown is not re-applied after a non-purchase.
 
-### 11.5 Eligibility enforcement
+### 11.6 Eligibility enforcement
 
 The scheduler never intentionally creates an opportunity before `eligibility_not_before`. The decision layer nevertheless revalidates eligibility, liveness, sequence, agent identity, and event type when the event is processed. An invalid event raises; it is not counted and does not receive a Bernoulli draw.
 
@@ -333,7 +345,7 @@ price_exposure = log(1 + r)
 
 The Phase 4C reference uses `r = 0`, exposure `0`, and the approved named zero-effect `theta_price`. Zero is an assumption boundary, not evidence that real price has no effect.
 
-The interface may later accept a separately approved, provenance-labelled nonzero value without changing engine code. Until then, any nonzero value or unapproved provenance is rejected. The engine does not contain an Olist price coefficient or sign reversal.
+The typed interface may later accept a separately approved, provenance-labelled nonzero value without changing engine code. Production/research configuration validation is stricter than numeric validation: until a version-controlled researcher-approved price registry exists, only the exact zero reference and approved zero/reference provenance are valid. Any nonzero value, unknown registry identity, or mismatched provenance is rejected even if finite. Synthetic unit tests may use clearly marked nonzero fixture values to verify equation arithmetic, but those fixtures cannot pass the real configuration loader. The engine does not contain an Olist price coefficient or sign reversal.
 
 ## 14. Delivery generation and realization
 
@@ -368,7 +380,7 @@ The event may fall beyond the simulation horizon. It remains a pending delivery 
 
 ### 14.3 Multiple pending deliveries
 
-Pending deliveries do not block opportunities. Each delivery is an independent queued event linked to exactly one earlier purchase. Realization chronology, not purchase chronology, determines the lagged state. Every realization replaces the current lagged delivery difference; same-time ties use the deterministic purchase/event sequence defined above.
+Pending deliveries do not block opportunities. Each delivery is an independent queued event linked to exactly one earlier purchase. Realization chronology, not purchase chronology, determines the lagged state. Every realization replaces the current lagged delivery difference. When several deliveries for one customer share a timestamp, they execute by stable originating-purchase sequence and purchase identity; after the final one, its signed difference is the current lagged value and availability is true. The delivery priority guarantees that an opportunity at that timestamp observes only this final state.
 
 ## 15. Deterministic purchase identity
 
@@ -410,18 +422,20 @@ simulation_end = 364.0 days at T0 + 364 days
 The engine processes domain events satisfying:
 
 ```text
-0 < event_time <= 364
+0.0 <= event_time < 364.0
 ```
 
-Events at day 364 are included. Events strictly after day 364 cannot alter behaviour or metrics inside the horizon. The initializer itself defines day zero and is not a purchase opportunity.
+The production behavioural interval is exactly `[T0, T0 + 364 days)`. An event exactly at day 364 is outside the experiment. Events at or after day 364 cannot alter behaviour or metrics inside the horizon. The initializer itself defines day zero and is not a purchase opportunity; approved opportunity waits remain strictly positive, so an ordinary initial opportunity does not occur at day zero.
 
-Weekly interval `w`, for `w = 1..52`, is right-closed:
+Weekly interval `w`, for `w = 1..52`, is half-open:
 
 ```text
-(7 * (w - 1), 7 * w]
+[7 * (w - 1), 7 * w)
 ```
 
-The engine must not substitute 365 days or convert the 180-day calibration target into a weekly probability.
+Week 1 is `[0, 7)`, week 2 is `[7, 14)`, and week 52 is `[357, 364)`. An event exactly on an internal weekly boundary belongs to the later week. The engine emits no week 53, must not substitute 365 days, and never converts the 180-day calibration target into a weekly probability.
+
+No existing version-controlled experiment configuration freezes a contrary production endpoint: `configs/experiment.yaml` declares 52 periods but no inclusion rule. The earlier generic Phase 4A `summarize_trace` helper currently uses an inclusive numeric horizon and therefore must not be reused unchanged as the Phase 4C production boundary authority. Phase 4C should add an explicit half-open engine/reporting boundary contract while preserving the earlier helper's tested behaviour unless a separately reviewed refactor makes the boundary policy explicit.
 
 ## 18. Reporting architecture
 
@@ -435,7 +449,7 @@ Three reporting designs were considered:
 
 Use **compact online accumulation with post-run materialization**. Each processed event maps to one week bin for counting only. Aggregation is side-effect-free with respect to customer state, scheduling, decisions, and RNG. Cumulative weekly retention is derived from each customer's first simulated purchase week.
 
-All 52 weekly rows are emitted, including zero-event weeks. At a timestamp on a weekly boundary, all domain events are processed according to the frozen event order before the completed week's row is materialized.
+All 52 weekly rows are emitted, including zero-event weeks. Because rows are materialized after the event loop, a domain event on an internal boundary is assigned to the later half-open week without a reporting event competing in the heap. All same-time domain ordering is resolved before aggregation reads the compact counters.
 
 ## 19. Output terminology and metrics
 
@@ -447,16 +461,16 @@ The run-level and weekly schemas use unambiguous names and denominators.
 | `repeat_purchase_count` | Number of successful simulated purchase decisions within the horizon. |
 | `retained_customer_count` | Number of initial customers with at least one simulated repeat purchase within 364 days. |
 | `retention_rate` | `retained_customer_count / initial_customer_count`. |
-| `opportunity_repeat_purchase_rate` | `repeat_purchase_count / realised_opportunity_count`; this is the approved opportunity-to-purchase conversion measure. |
+| `opportunity_to_purchase_conversion_rate` | `repeat_purchase_count / realised_opportunity_count`. |
 | `purchases_per_customer` | `repeat_purchase_count / initial_customer_count`; this is an event-count intensity, not retention. |
 | `customers_with_zero_opportunities` | Initial customers with no realized eligible opportunity within the horizon. |
 | `realised_delivery_count` | Simulated deliveries realized within the horizon. |
 | `pending_delivery_count_at_end` | In-horizon purchases whose deliveries are scheduled after the horizon. |
 | delivery summaries | Count and transparent distribution summaries of realized signed delivery difference, with missing/availability kept explicit. |
 
-The schema does not emit an unqualified `repeat_purchase_rate`. The frozen Phase 4A phrase **opportunity repeat-purchase rate** and **opportunity-to-purchase conversion rate** denote the same ratio, so only the canonical `opportunity_repeat_purchase_rate` field is stored. It must not be confused with retention or purchases per customer.
+The schema does not emit an unqualified `repeat_purchase_rate`. The Phase 4A phrase **opportunity repeat-purchase rate** denotes the same ratio, but Phase 4C freezes the production field name `opportunity_to_purchase_conversion_rate`. It must not be called retention or confused with purchases per customer.
 
-Weekly output contains at minimum week index, exact start/end, opportunity count, purchase count, realized delivery count, weekly opportunity repeat-purchase rate, weekly purchases per initial customer, cumulative retained-customer count, cumulative retention rate, and cumulative purchases per customer. Division-by-zero results are explicitly undefined/null rather than forced to zero.
+Weekly output contains at minimum week index, exact half-open start/end, opportunity count, purchase count, realized delivery count, weekly opportunity-to-purchase conversion, weekly purchases per initial customer, cumulative retained-customer count, cumulative retention rate, and cumulative purchases per customer. Division-by-zero results are explicitly undefined/null rather than forced to zero.
 
 The 364-day retention result is distinct from the Phase 4B 180-day calibration target. The latter calibrates alpha; the former is an experiment-horizon outcome.
 
@@ -601,7 +615,9 @@ The implementation enforces all Phase 4A invariants plus the following engine-sp
 19. identical protected inputs, config, and seed reproduce event order, decisions, purchase IDs, states, and outputs;
 20. alpha and opportunity regime identities match exactly;
 21. no model fit, alpha solver, hidden calibration, or historical target lookup is reachable from the engine path; and
-22. no event after day 364 changes an in-horizon metric.
+22. no event at or after day 364 changes an in-horizon metric;
+23. the Phase 4C opportunity scheduler is event-level parity-tested against the shared Phase 4B scheduling primitive for all four approved regimes; and
+24. same-time multiple deliveries for one customer resolve by stable purchase sequence/identity before an opportunity can observe state.
 
 ## 26. Failure policy
 
@@ -663,6 +679,7 @@ Phase 4C implementation must follow RED-to-GREEN TDD with deterministic syntheti
 - future timestamp, duplicate identity, unavailable/mismatched delivery state, and cohort mismatch fail;
 - alpha/regime cross-pairing and nuisance-intercept use fail;
 - each approved regime binds only to its own alpha.
+- finite but nonzero price sensitivity with no approved registry provenance fails in the real configuration loader.
 
 ### Queue, opportunity, and eligibility
 
@@ -672,6 +689,7 @@ Phase 4C implementation must follow RED-to-GREEN TDD with deterministic syntheti
 - no-purchase schedules from the current event time without cooldown reset;
 - purchase schedules after cooldown plus family wait;
 - shifted and periodic families follow exact contracts;
+- all four approved regimes reproduce the shared Phase 4B scheduling primitive's opportunity timestamps and renewal sequence under identical keys;
 - at most one live opportunity exists;
 - ineligible, stale, duplicated, or backward events fail without a draw.
 
@@ -690,7 +708,7 @@ Phase 4C implementation must follow RED-to-GREEN TDD with deterministic syntheti
 - purchase IDs and delivery links reconcile;
 - infeasible pairs resample by independent attempt keys and exhaust explicitly;
 - purchase while an earlier delivery is pending works;
-- realization chronology and same-time tie order update lagged state correctly;
+- multiple same-time deliveries for one customer resolve by originating-purchase sequence/identity, leave the final realization as lagged state, and all precede a same-time opportunity;
 - delivery after horizon remains pending and cannot affect in-horizon decisions.
 
 ### RNG and scenario isolation
@@ -704,8 +722,9 @@ Phase 4C implementation must follow RED-to-GREEN TDD with deterministic syntheti
 
 ### Reporting and boundaries
 
-- all 52 right-closed weekly rows appear;
-- events at day 364 are included and later events excluded;
+- all 52 half-open weekly rows appear and no week 53 is created;
+- internal-boundary events belong to the later week;
+- events at day 364 and later are excluded;
 - week/run opportunity, purchase, retention, delivery, and pending totals reconcile;
 - zero-denominator conversion is null;
 - retention, purchases per customer, and opportunity repeat-purchase rate are not conflated;
@@ -835,7 +854,7 @@ The Phase 4C design is acceptable only if:
 12. delivery generation samples coherent pairs, resamples without clamping, and supports multiple pending deliveries;
 13. deterministic purchase IDs reconcile deliveries and traces;
 14. history state remains structural and the population remains closed;
-15. the endpoint is exactly T0 plus 364 days and events at the endpoint are included;
+15. the behavioural interval is exactly `[T0, T0 + 364 days)`, events at the endpoint are excluded, and exactly 52 half-open weekly rows are emitted;
 16. output denominators distinguish retention, opportunity conversion, and purchases per customer;
 17. trace levels preserve trajectories and avoid mandatory full-event persistence;
 18. RNG domains are collision-free, keyed, reproducible, and suitable for future common-random-number comparisons;
@@ -848,6 +867,9 @@ The Phase 4C design is acceptable only if:
 25. all protected Phase 3D/4A/4B inputs remain hash-identical and output paths cannot alias them;
 26. Phase 4C produces only implementation/smoke evidence; and
 27. no Phase 4D verification campaign, Phase 5 experiment, simulator recalibration, or automatic scenario selection is performed.
+28. the production opportunity scheduler shares the approved Phase 4B wait-generation primitive and passes exact parity tests for all four regimes.
+29. multiple same-time deliveries use stable originating-purchase order and finish before a same-time opportunity reads state.
+30. real configuration accepts only the approved zero price sensitivity until a separately approved price registry exists.
 
 ## 35. Questions requiring researcher review before implementation planning
 
