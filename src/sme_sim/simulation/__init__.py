@@ -129,6 +129,14 @@ from sme_sim.simulation.handoff import (
     load_and_validate_handoff,
     validate_output_isolation,
 )
+from sme_sim.simulation.runtime_state import (
+    AgentStore,
+    InitializedPopulation,
+    PurchaseRecord,
+    RuntimeInitializationError,
+    initialize_population,
+    make_purchase_id,
+)
 
 __all__ = [
     "BaselinePolicyClass",
@@ -234,4 +242,10 @@ __all__ = [
     "hash_protected_inputs",
     "load_and_validate_handoff",
     "validate_output_isolation",
+    "AgentStore",
+    "InitializedPopulation",
+    "PurchaseRecord",
+    "RuntimeInitializationError",
+    "initialize_population",
+    "make_purchase_id",
 ]
