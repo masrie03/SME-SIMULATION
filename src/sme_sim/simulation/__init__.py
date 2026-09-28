@@ -68,6 +68,14 @@ from sme_sim.simulation.calibration_config import (
     load_simulation_calibration_config,
     require_stage_c_approval,
 )
+from sme_sim.simulation.opportunity import (
+    OpportunityContractError,
+    OpportunityPlausibilitySummary,
+    draw_next_opportunity_time,
+    generate_first_repeat_opportunities,
+    summarize_opportunity_plausibility,
+    validate_candidate_assumption_table,
+)
 
 __all__ = [
     "BaselinePolicyClass",
@@ -90,7 +98,9 @@ __all__ = [
     "T0PopulationAudit",
     "OpportunityProcessClass",
     "OpportunityFamily",
+    "OpportunityContractError",
     "OpportunityMember",
+    "OpportunityPlausibilitySummary",
     "OpportunityTrace",
     "SimulationSemantics",
     "SimulationCalibrationConfig",
@@ -106,7 +116,9 @@ __all__ = [
     "build_snapshot_repeat_target",
     "build_calibration_regime_id",
     "derive_t0",
+    "draw_next_opportunity_time",
     "evaluate_conditional_decision_probability",
+    "generate_first_repeat_opportunities",
     "load_simulation_semantics",
     "load_simulation_calibration_config",
     "materialize_initialization_records",
@@ -118,10 +130,12 @@ __all__ = [
     "select_initialization_snapshot",
     "state_from_initialization_row",
     "summarize_trace",
+    "summarize_opportunity_plausibility",
     "transition_history_state",
     "validate_event_order",
     "validate_new_event_after_trigger",
     "validate_opportunity_for_decision",
     "validate_opportunity_trace",
+    "validate_candidate_assumption_table",
     "validate_semantics_with_experiment",
 ]
