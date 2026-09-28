@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from hashlib import sha256
+from dataclasses import replace
 from pathlib import Path
 
 import pandas as pd
@@ -11,6 +12,7 @@ import pytest
 from sme_sim.simulation.calibration_config import (
     CalibrationApprovalError,
     load_simulation_calibration_config,
+    CalibrationStage,
 )
 from sme_sim.simulation.calibration_runner import (
     build_phase4c_handoff_manifest,
@@ -51,11 +53,31 @@ def _candidates() -> pd.DataFrame:
     ])
 
 
+def _audit_config():
+    approved = load_simulation_calibration_config("configs/simulation_calibration.yaml")
+    return replace(
+        approved,
+        stage=CalibrationStage.AUDIT_ONLY,
+        opportunity_registry=(),
+        researcher_approval=None,
+        solver_controls=None,
+        t0=replace(
+            approved.t0,
+            approved_t0=None,
+            approved_observation_end=None,
+            expected_population_count=None,
+            expected_repeat_count=None,
+            expected_unresolved_exclusions=None,
+        ),
+        delivery=replace(approved.delivery, maximum_resampling_attempts=None),
+    )
+
+
 def test_audit_runner_hashes_inputs_and_writes_only_audit_outputs(tmp_path: Path) -> None:
     temporal, features = _inputs(tmp_path)
     before = {path: sha256(path.read_bytes()).hexdigest() for path in (temporal, features)}
     result = run_phase4b_audit(
-        load_simulation_calibration_config("configs/simulation_calibration.yaml"),
+        _audit_config(),
         temporal_path=temporal, features_path=features, candidate_table=_candidates(),
         t0_audit_path=tmp_path / "audit.csv", candidate_path=tmp_path / "candidates.csv",
         report_path=tmp_path / "report.md",
@@ -70,29 +92,33 @@ def test_output_aliasing_protected_input_is_rejected(tmp_path: Path) -> None:
     temporal, features = _inputs(tmp_path)
     with pytest.raises(ValueError, match="aliases protected"):
         run_phase4b_audit(
-            load_simulation_calibration_config("configs/simulation_calibration.yaml"),
+            _audit_config(),
             temporal_path=temporal, features_path=features, candidate_table=_candidates(),
             t0_audit_path=temporal, candidate_path=tmp_path / "c.csv", report_path=tmp_path / "r.md",
         )
 
 
 def test_audit_only_configuration_blocks_calibration_and_handoff() -> None:
-    config = load_simulation_calibration_config("configs/simulation_calibration.yaml")
+    config = _audit_config()
     with pytest.raises(CalibrationApprovalError, match="AUDIT_ONLY"):
         run_phase4b_calibration(config)
     with pytest.raises(CalibrationApprovalError, match="AUDIT_ONLY"):
         build_phase4c_handoff_manifest(config, alpha=1.0, regime_id="r", delivery_refit_record={}, acceptance_flags={}, unresolved_fields=())
 
 
-def test_cli_calibration_mode_exits_nonzero_at_researcher_gate(capsys) -> None:
-    assert main(["calibrate", "--config", "configs/simulation_calibration.yaml"]) == 2
-    assert "researcher review required before Stage C" in capsys.readouterr().err
+def test_explicit_approved_repository_config_does_not_weaken_audit_gate() -> None:
+    config_path = Path("configs/simulation_calibration.yaml")
+    approved = load_simulation_calibration_config(config_path)
+    audit = _audit_config()
+    assert approved.stage is CalibrationStage.CALIBRATION_APPROVED
+    with pytest.raises(CalibrationApprovalError, match="AUDIT_ONLY"):
+        run_phase4b_calibration(audit)
 
 
 def test_report_states_methodological_boundaries(tmp_path: Path) -> None:
     temporal, features = _inputs(tmp_path)
     result = run_phase4b_audit(
-        load_simulation_calibration_config("configs/simulation_calibration.yaml"),
+        _audit_config(),
         temporal_path=temporal, features_path=features, candidate_table=_candidates(),
         t0_audit_path=tmp_path / "a.csv", candidate_path=tmp_path / "c.csv", report_path=tmp_path / "r.md",
     )
@@ -105,3 +131,32 @@ def test_report_states_methodological_boundaries(tmp_path: Path) -> None:
         "no Phase 4C engine/scenario experiment implemented",
     ):
         assert phrase in report
+
+
+def test_handoff_manifest_carries_all_regimes_and_keeps_refit_intercept_separate() -> None:
+    config = load_simulation_calibration_config("configs/simulation_calibration.yaml")
+    calibrations = [
+        {
+            "opportunity_registry_id": member.member_id,
+            "regime_id": f"regime-{index}",
+            "alpha": -5.0 - index,
+            "accepted": True,
+        }
+        for index, member in enumerate(config.opportunity_registry)
+    ]
+    refit = {
+        "delivery_refit_intercept": -4.0,
+        "delivery_refit_intercept_simulator_consumable": False,
+        "theta_delivery_signed_days": -0.01,
+    }
+    manifest = build_phase4c_handoff_manifest(
+        config,
+        calibration_records=calibrations,
+        delivery_refit_record=refit,
+        acceptance_flags={"all_regimes_accepted": True, "protected_hashes": True},
+        unresolved_fields=(),
+    )
+    assert len(manifest["opportunity_regimes"]) == 4
+    assert "alpha" not in manifest["delivery_refit"]
+    assert manifest["delivery_refit"]["delivery_refit_intercept_role"] == "NON_SIMULATOR_BASELINE"
+    assert manifest["reference_price"]["theta_price"] == 0.0

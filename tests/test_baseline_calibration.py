@@ -13,7 +13,9 @@ from sme_sim.simulation.baseline_calibration import (
     apply_sweep_with_fixed_alpha,
     check_monotonic_response,
     evaluate_first_repeat_rate,
+    prepare_first_repeat_evaluator,
     solve_alpha_bisection,
+    summarize_seed_rates,
     verify_alpha_stability,
 )
 from sme_sim.simulation.calibration_config import (
@@ -48,6 +50,33 @@ def test_first_repeat_evaluation_is_order_independent_and_preserves_missing_sema
     assert first.reference_price_exposure == 0.0
     assert first.missing_delivery_customers == 1
     assert first.opportunity_count > 0
+    assert len(first.seed_rates) == 2
+
+
+def test_calibration_opportunities_never_start_before_t0() -> None:
+    cohort = _cohort()
+    cohort["eligibility_not_before"] = pd.Timestamp("2019-01-01")
+    result = evaluate_first_repeat_rate(
+        cohort, _member(), alpha=-20.0, theta_delivery=0.0,
+        t0=pd.Timestamp("2020-01-01"), horizon_days=5, seeds=(11,),
+    )
+    assert result.opportunity_count == 0
+
+
+def test_prepared_full_cohort_evaluator_replays_common_random_numbers() -> None:
+    prepared = prepare_first_repeat_evaluator(
+        _cohort(), _member(), theta_delivery=-0.1,
+        t0=pd.Timestamp("2020-01-01"), horizon_days=30,
+        available_seeds=(11, 12, 13), cohort_identity_hash="abc",
+    )
+    first = prepared(-2.0, (11, 12))
+    second = prepared(-2.0, (11, 12))
+    higher = prepared(-1.0, (11, 12))
+    assert first == second
+    assert higher.rate >= first.rate
+    assert len(first.seed_rates) == 2
+    with pytest.raises(AlphaCalibrationError, match="prepared"):
+        prepared(-2.0, (99,))
 
 
 def test_bisection_reaches_known_logistic_root() -> None:
@@ -89,3 +118,12 @@ def test_verification_uses_separate_seeds_and_sweeps_hold_alpha_fixed() -> None:
     assert calls == [(3, 4)]
     assert verification.rate == 0.2
     assert apply_sweep_with_fixed_alpha(-1.0, delivery_sensitivity=99.0, price_sensitivity=-99.0, price_scenario=0.1, delivery_scenario=-2.0) == -1.0
+
+
+def test_seed_rate_summary_reports_distribution_and_monte_carlo_interval() -> None:
+    summary = summarize_seed_rates((0.01, 0.02, 0.03))
+    assert summary.mean == pytest.approx(0.02)
+    assert summary.standard_deviation == pytest.approx(0.01)
+    assert summary.minimum == 0.01
+    assert summary.maximum == 0.03
+    assert summary.interval_lower < summary.mean < summary.interval_upper

@@ -8,6 +8,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import sys
+import time
 from typing import Any, Iterable
 
 import pandas as pd
@@ -17,6 +18,19 @@ from sme_sim.simulation.calibration_config import (
     SimulationCalibrationConfig,
     load_simulation_calibration_config,
     require_stage_c_approval,
+    build_calibration_regime_id,
+)
+from sme_sim.simulation.baseline_calibration import (
+    AlphaCalibrationError,
+    prepare_first_repeat_evaluator,
+    solve_alpha_bisection,
+    summarize_seed_rates,
+    verify_alpha_stability,
+)
+from sme_sim.simulation.delivery_calibration import (
+    build_delivery_pair_reference,
+    build_delivery_uncertainty_set,
+    fit_central_delivery_proxy,
 )
 from sme_sim.simulation.initialization import (
     SnapshotTarget,
@@ -24,6 +38,7 @@ from sme_sim.simulation.initialization import (
     audit_initialization_population,
     build_snapshot_repeat_target,
     derive_t0,
+    materialize_initialization_records,
 )
 from sme_sim.simulation.opportunity import validate_candidate_assumption_table
 from sme_sim.simulation.semantics import load_simulation_semantics
@@ -46,12 +61,20 @@ class Phase4BAuditResult:
 
 @dataclass(frozen=True)
 class Phase4BCalibrationResult:
-    """Typed Stage C result boundary; no real instance is created in audit mode."""
+    """Hash-protected outputs from the approved Stage C calibration."""
 
-    alpha: float
-    regime_id: str
+    t0: pd.Timestamp
+    target: SnapshotTarget
+    cohort_identity_hash: str
+    initialization_rows: int
+    delivery_reference_rows: int
+    baseline_table: pd.DataFrame
     delivery_refit_record: dict[str, Any]
+    delivery_uncertainty_table: pd.DataFrame
     handoff_manifest: dict[str, Any]
+    protected_hashes_before: dict[str, str]
+    protected_hashes_after: dict[str, str]
+    input_integrity_passed: bool
 
 
 def run_phase4b_audit(
@@ -120,21 +143,250 @@ def run_phase4b_audit(
 
 def run_phase4b_calibration(
     config: SimulationCalibrationConfig,
-    **_: Any,
+    *,
+    temporal_path: str | Path | None = None,
+    features_path: str | Path | None = None,
+    orders_path: str | Path | None = None,
+    temporal_robustness_path: str | Path | None = None,
+    stage_b_audit_path: str | Path | None = None,
+    initialization_path: str | Path | None = None,
+    delivery_reference_path: str | Path | None = None,
+    baseline_path: str | Path | None = None,
+    delivery_refit_path: str | Path | None = None,
+    delivery_uncertainty_path: str | Path | None = None,
+    handoff_path: str | Path | None = None,
+    report_path: str | Path | None = None,
+    additional_protected_paths: Iterable[str | Path] = (),
+    semantics_path: str | Path = "configs/simulation_semantics.yaml",
 ) -> Phase4BCalibrationResult:
-    """Guard the future Stage C entry point before any input is loaded or fit."""
+    """Execute only the explicitly approved, full-cohort Stage C bridge."""
 
     require_stage_c_approval(config)
-    raise NotImplementedError(
-        "Stage C orchestration remains locked until an approved numerical registry is committed."
+    if config.solver_controls is None:
+        raise CalibrationApprovalError("Approved Stage C solver controls are missing.")
+    required_paths = {
+        "temporal_path": temporal_path, "features_path": features_path,
+        "orders_path": orders_path, "temporal_robustness_path": temporal_robustness_path,
+        "stage_b_audit_path": stage_b_audit_path, "initialization_path": initialization_path,
+        "delivery_reference_path": delivery_reference_path, "baseline_path": baseline_path,
+        "delivery_refit_path": delivery_refit_path,
+        "delivery_uncertainty_path": delivery_uncertainty_path,
+        "handoff_path": handoff_path, "report_path": report_path,
+    }
+    omitted = [name for name, value in required_paths.items() if value is None]
+    if omitted:
+        raise ValueError("Stage C is missing required paths: " + ", ".join(omitted))
+    inputs = tuple(map(Path, (
+        temporal_path, features_path, orders_path, temporal_robustness_path,
+        stage_b_audit_path, *additional_protected_paths,
+    )))
+    outputs = tuple(map(Path, (
+        initialization_path, delivery_reference_path, baseline_path,
+        delivery_refit_path, delivery_uncertainty_path, handoff_path, report_path,
+    )))
+    _validate_output_paths(outputs, inputs)
+    before = _hash_paths(inputs)
+
+    temporal = pd.read_csv(temporal_path)
+    features = pd.read_csv(features_path)
+    orders = pd.read_csv(orders_path)
+    robustness = pd.read_csv(temporal_robustness_path)
+    for column in ("episode_start_timestamp", "episode_end_timestamp", "episode_completion_timestamp"):
+        temporal[column] = pd.to_datetime(temporal[column], errors="raise")
+    observation_end = temporal["episode_end_timestamp"].max()
+    t0 = derive_t0(observation_end, config.t0.horizon_days)
+    if t0 != config.t0.approved_t0 or observation_end != config.t0.approved_observation_end:
+        raise RuntimeError("Rule-derived T0/observation end does not match the approved Stage C snapshot.")
+    semantics = load_simulation_semantics(semantics_path)
+    population = audit_initialization_population(temporal, features, t0, semantics)
+    target_recomputed = build_snapshot_repeat_target(population, temporal, config.t0.horizon_days)
+    stage_b_metrics = _read_stage_b_metrics(Path(stage_b_audit_path))
+    target_population = int(stage_b_metrics["target_population_count"])
+    target_repeats = int(stage_b_metrics["target_repeat_customer_count"])
+    target = SnapshotTarget(t0, config.t0.horizon_days, target_population, target_repeats, target_repeats / target_population)
+    unresolved = int(population.exclusions["reason"].eq("latest_pre_t0_delivery_unresolved").sum())
+    expected = (
+        config.t0.expected_population_count,
+        config.t0.expected_repeat_count,
+        config.t0.expected_unresolved_exclusions,
     )
+    actual = (len(population.rows), target.repeat_customer_count, unresolved)
+    if actual != expected or target_recomputed != target:
+        raise RuntimeError(f"Approved Stage C population/target invariants failed: expected={expected}, actual={actual}.")
+    cohort_hash = _cohort_identity_hash(population.rows, t0)
+
+    base = materialize_initialization_records(population, cooldown_days=0.0)
+    initialization = base[[
+        "customer_unique_id", "episode_index", "last_purchase_time", "history_state",
+        "lagged_delivery_difference_days", "has_lagged_delivery_experience",
+        "delivery_utility_input",
+    ]].copy()
+    for member in config.opportunity_registry:
+        materialized = materialize_initialization_records(population, cooldown_days=member.cooldown_days)
+        initialization[f"eligibility_not_before__{member.member_id}"] = materialized["eligibility_not_before"]
+        initialization[f"initially_eligible__{member.member_id}"] = materialized["initially_eligible"]
+    initialization["initialization_t0"] = t0
+    initialization["cohort_identity_hash"] = cohort_hash
+
+    delivery_reference = build_delivery_pair_reference(temporal, orders)
+    historical = features.copy(deep=True)
+    historical["signed_delivery_difference_days"] = pd.to_numeric(
+        historical["index_episode_max_delivery_difference_days"], errors="coerce"
+    )
+    refit = fit_central_delivery_proxy(historical)
+    if not refit.converged or refit.used_fallback_estimator:
+        raise RuntimeError("Approved ordinary-MLE delivery refit was not usable.")
+    refit_record = {
+        **refit.to_record(),
+        "delivery_refit_intercept_role": "NON_SIMULATOR_BASELINE",
+        "simulator_relevant_parameter": "theta_delivery_signed_days",
+        "source_observable_rows": int(historical["primary_outcome_observable"].eq(True).sum()),
+    }
+    uncertainty = build_delivery_uncertainty_set(refit, robustness)
+    uncertainty_table = pd.DataFrame([
+        {
+            "theta_delivery_signed_days": entry.value,
+            "provenance": "|".join(entry.provenance),
+            "parameterization": entry.parameterization,
+            "weight": None,
+            "probability": None,
+            "is_distribution": False,
+        }
+        for entry in uncertainty
+    ])
+
+    baseline_rows: list[dict[str, Any]] = []
+    controls = config.solver_controls
+    all_seeds = controls.calibration_seeds + controls.verification_seeds
+    for member in config.opportunity_registry:
+        cohort = materialize_initialization_records(population, cooldown_days=member.cooldown_days)
+        start = time.perf_counter()
+        evaluator = prepare_first_repeat_evaluator(
+            cohort,
+            member,
+            theta_delivery=refit.theta_delivery_signed_days,
+            t0=t0,
+            horizon_days=config.t0.horizon_days,
+            available_seeds=all_seeds,
+            cohort_identity_hash=cohort_hash,
+        )
+        preparation_seconds = time.perf_counter() - start
+        regime_id = build_calibration_regime_id(
+            config=config,
+            t0=t0,
+            cohort_identity_hash=cohort_hash,
+            opportunity_member=member,
+            reference_conditions=config.reference_conditions,
+            delivery_sensitivity_value=refit.theta_delivery_signed_days,
+            calibration_seeds=controls.calibration_seeds,
+        )
+        solved = solve_alpha_bisection(
+            evaluator, target_rate=target.repeat_rate, controls=controls, regime_id=regime_id
+        )
+        replay = solve_alpha_bisection(
+            evaluator, target_rate=target.repeat_rate, controls=controls, regime_id=regime_id
+        )
+        verification = verify_alpha_stability(
+            evaluator, alpha=solved.alpha, target_rate=target.repeat_rate, controls=controls
+        )
+        calibration_eval = evaluator(solved.alpha, controls.calibration_seeds)
+        calibration_summary = summarize_seed_rates(calibration_eval.seed_rates)
+        verification_summary = summarize_seed_rates(verification.seed_rates)
+        calibration_accepted = abs(calibration_eval.rate - target.repeat_rate) <= controls.rate_tolerance
+        verification_accepted = abs(verification.rate - target.repeat_rate) <= controls.verification_tolerance
+        reproducible = abs(replay.alpha - solved.alpha) <= controls.stability_tolerance
+        accepted = calibration_accepted and verification_accepted and reproducible
+        baseline_rows.append({
+            "opportunity_registry_id": member.member_id,
+            "opportunity_family": member.family.value,
+            "opportunity_role": member.role.value,
+            "cooldown_days": member.cooldown_days,
+            "post_cooldown_mean_wait_days": member.mean_wait_days,
+            "interval_days": member.interval_days,
+            "assumption_status": "APPROVED_RESEARCHER_ASSUMPTION_NOT_EMPIRICALLY_ESTIMATED",
+            "regime_id": regime_id,
+            "cohort_identity_hash": cohort_hash,
+            "population_count": target.population_count,
+            "target_repeat_count": target.repeat_customer_count,
+            "target_repeat_rate": target.repeat_rate,
+            "alpha": solved.alpha,
+            "iterations": solved.iterations,
+            "converged": solved.converged,
+            "calibration_repeat_rate": calibration_eval.rate,
+            "calibration_rate_difference": calibration_eval.rate - target.repeat_rate,
+            "calibration_seed_sd": calibration_summary.standard_deviation,
+            "verification_repeat_rate": verification.rate,
+            "verification_rate_difference": verification.rate - target.repeat_rate,
+            "verification_seed_sd": verification_summary.standard_deviation,
+            "verification_seed_min": verification_summary.minimum,
+            "verification_seed_max": verification_summary.maximum,
+            "verification_mc_interval_lower": verification_summary.interval_lower,
+            "verification_mc_interval_upper": verification_summary.interval_upper,
+            "calibration_accepted": calibration_accepted,
+            "verification_accepted": verification_accepted,
+            "reproducible": reproducible,
+            "accepted": accepted,
+            "preparation_seconds": preparation_seconds,
+            "theta_price_reference": 0.0,
+            "price_scenario_shift_reference": 0.0,
+            "theta_delivery_reference": refit.theta_delivery_signed_days,
+            "delivery_scenario_shift_days_reference": 0.0,
+            "calibration_seed_count": len(controls.calibration_seeds),
+            "verification_seed_count": len(controls.verification_seeds),
+        })
+    baseline_table = pd.DataFrame(baseline_rows)
+    if not baseline_table["accepted"].all():
+        raise AlphaCalibrationError("One or more approved opportunity regimes failed Stage C acceptance.")
+    calibration_records = baseline_table.to_dict(orient="records")
+    manifest = build_phase4c_handoff_manifest(
+        config,
+        calibration_records=calibration_records,
+        delivery_refit_record=refit_record,
+        acceptance_flags={
+            "all_regimes_accepted": True,
+            "population_target_reconciled": True,
+            "ordinary_mle_clustered_refit": True,
+            "intercept_alpha_separated": True,
+            "same_scale_uncertainty": True,
+            "price_zero_effect_reference": True,
+            "protected_hashes": True,
+        },
+        unresolved_fields=(),
+    )
+    provisional = Phase4BCalibrationResult(
+        t0=t0, target=target, cohort_identity_hash=cohort_hash,
+        initialization_rows=len(initialization),
+        delivery_reference_rows=delivery_reference.valid_count,
+        baseline_table=baseline_table,
+        delivery_refit_record=refit_record,
+        delivery_uncertainty_table=uncertainty_table,
+        handoff_manifest=manifest,
+        protected_hashes_before=before, protected_hashes_after=before,
+        input_integrity_passed=True,
+    )
+    _atomic_csv(initialization, Path(initialization_path))
+    _atomic_csv(delivery_reference.pairs, Path(delivery_reference_path))
+    _atomic_csv(baseline_table, Path(baseline_path))
+    _atomic_csv(pd.DataFrame([refit_record]), Path(delivery_refit_path))
+    _atomic_csv(uncertainty_table, Path(delivery_uncertainty_path))
+    _atomic_text(json.dumps(manifest, indent=2, default=str) + "\n", Path(handoff_path))
+    _atomic_text(render_phase4b_calibration_report(provisional), Path(report_path))
+    after = _hash_paths(inputs)
+    if before != after:
+        raise RuntimeError("Protected Phase 1–4A/Stage B evidence changed during Stage C.")
+    result = Phase4BCalibrationResult(
+        **{**provisional.__dict__, "protected_hashes_after": after, "input_integrity_passed": True}
+    )
+    _atomic_text(render_phase4b_calibration_report(result), Path(report_path))
+    return result
 
 
 def build_phase4c_handoff_manifest(
     config: SimulationCalibrationConfig,
     *,
-    alpha: float,
-    regime_id: str,
+    alpha: float | None = None,
+    regime_id: str | None = None,
+    calibration_records: list[dict[str, Any]] | None = None,
     delivery_refit_record: dict[str, Any],
     acceptance_flags: dict[str, bool],
     unresolved_fields: Iterable[str],
@@ -149,13 +401,26 @@ def build_phase4c_handoff_manifest(
         )
     if delivery_refit_record.get("delivery_refit_intercept_simulator_consumable") is not False:
         raise CalibrationApprovalError("Delivery-refit intercept must be marked non-consumable.")
+    if calibration_records is None:
+        if alpha is None or regime_id is None:
+            raise CalibrationApprovalError("Handoff requires calibration records.")
+        calibration_records = [{"alpha": alpha, "regime_id": regime_id, "accepted": True}]
+    if len(calibration_records) != len(config.opportunity_registry):
+        raise CalibrationApprovalError("Handoff requires one accepted alpha per opportunity registry member.")
+    if not all(record.get("accepted") is True for record in calibration_records):
+        raise CalibrationApprovalError("Handoff cannot include an unaccepted calibration regime.")
     return {
         "approved": True,
-        "regime_id": regime_id,
-        "simulation_baseline": {"alpha": alpha, "simulator_consumable": True},
+        "opportunity_regimes": calibration_records,
         "delivery_refit": {
             **delivery_refit_record,
+            "delivery_refit_intercept_role": "NON_SIMULATOR_BASELINE",
             "theta_delivery_signed_days_simulator_consumable": True,
+        },
+        "reference_price": {
+            "price_scenario_shift": 0.0,
+            "theta_price": 0.0,
+            "interpretation": "scenario-controlled zero-effect reference, not evidence of no real-world effect",
         },
         "acceptance_flags": dict(acceptance_flags),
         "unresolved_fields": [],
@@ -233,6 +498,71 @@ def render_phase4b_report(result: Phase4BAuditResult) -> str:
     ])
 
 
+def render_phase4b_calibration_report(result: Phase4BCalibrationResult) -> str:
+    refit = result.delivery_refit_record
+    baseline_lines = []
+    for row in result.baseline_table.itertuples(index=False):
+        baseline_lines.append(
+            f"| {row.opportunity_registry_id} | {row.alpha:.6f} | "
+            f"{row.calibration_repeat_rate:.8f} | {row.verification_repeat_rate:.8f} | "
+            f"{row.iterations} | {bool(row.accepted)} |"
+        )
+    uncertainty_lines = [
+        f"| {row.provenance} | {row.theta_delivery_signed_days:.9f} |"
+        for row in result.delivery_uncertainty_table.itertuples(index=False)
+    ]
+    return "\n".join([
+        "# Olist Phase 4B simulation-calibration bridge — final Stage C report",
+        "",
+        "## Evidence boundary",
+        "",
+        "The Brazilian Olist data provide associative proxy calibration and methodological-demonstration evidence only; these values are not Malaysian behavioural parameters or causal effects.",
+        "The four opportunity processes are approved researcher assumptions, not empirically estimated opportunity processes, and no configuration is ranked or selected as a winner.",
+        "",
+        "## Approved snapshot target",
+        "",
+        f"- T0: `{result.t0.isoformat()}`",
+        f"- Full initialization cohort: {result.target.population_count:,}",
+        f"- Observed repeat customers in `(T0, T0+180d]`: {result.target.repeat_customer_count:,}",
+        f"- Exact target rate: {result.target.repeat_rate:.12f}",
+        f"- Cohort identity SHA-256: `{result.cohort_identity_hash}`",
+        "",
+        "## Delivery-only central proxy refit",
+        "",
+        f"- Eligible observations: {refit['n_observations']:,}; positives: {refit['positives']:,}; customer clusters: {refit['n_clusters']:,}",
+        f"- `theta_delivery` (signed days): {refit['theta_delivery_signed_days']:.9f}",
+        f"- Customer-clustered SE: {refit['theta_clustered_se']:.9f}",
+        f"- 95% CI: [{refit['theta_ci_lower']:.9f}, {refit['theta_ci_upper']:.9f}]",
+        f"- Nuisance regression intercept: {refit['delivery_refit_intercept']:.9f} (`NON_SIMULATOR_BASELINE`)",
+        "",
+        "The delivery-refit intercept is not simulator alpha and is structurally marked non-consumable. No Olist price coefficient was refitted; `theta_price=0` is a scenario-controlled reference assumption, not evidence of no real-world price effect.",
+        "",
+        "## Opportunity-regime alpha calibration",
+        "",
+        "| Registry ID | Alpha | Calibration rate | Verification rate | Iterations | Accepted |",
+        "| --- | ---: | ---: | ---: | ---: | --- |",
+        *baseline_lines,
+        "",
+        "Each alpha is bound to its own opportunity regime and exact reference configuration. Verification seeds were not used to tune alpha. Later ordinary price/delivery sensitivity or scenario sweeps must hold alpha fixed.",
+        "",
+        "## Finite signed-days uncertainty set",
+        "",
+        "| Provenance | Signed-days coefficient |",
+        "| --- | ---: |",
+        *uncertainty_lines,
+        "",
+        "This is a finite unweighted sensitivity set, not a probability distribution. Binary-late and late-only coefficients are excluded.",
+        "",
+        "## Integrity and phase boundary",
+        "",
+        f"- Protected evidence hash-identical before/after: {result.input_integrity_passed}",
+        f"- Initialization rows: {result.initialization_rows:,}",
+        f"- Coherent delivery-reference rows: {result.delivery_reference_rows:,}",
+        "- No Phase 4C simulator, delivery scenario experiment, nonzero price sensitivity, or Phase 5 experiment was implemented.",
+        "",
+    ])
+
+
 def _build_audit_table(
     observation_end: pd.Timestamp,
     population: T0PopulationAudit,
@@ -268,6 +598,30 @@ def _hash_paths(paths: Iterable[Path]) -> dict[str, str]:
     return {str(path.resolve()): sha256(path.read_bytes()).hexdigest() for path in paths}
 
 
+def _read_stage_b_metrics(path: Path) -> dict[str, str]:
+    frame = pd.read_csv(path, dtype=str)
+    if set(frame.columns) != {"metric", "value"}:
+        raise RuntimeError("Stage B audit artifact has an unexpected schema.")
+    if frame["metric"].duplicated().any():
+        raise RuntimeError("Stage B audit artifact contains duplicate metrics.")
+    return dict(zip(frame["metric"], frame["value"], strict=True))
+
+
+def _cohort_identity_hash(rows: pd.DataFrame, t0: pd.Timestamp) -> str:
+    required = ["customer_unique_id", "episode_index", "episode_start_timestamp", "index_timestamp"]
+    missing = [column for column in required if column not in rows]
+    if missing:
+        raise RuntimeError("Initialization cohort identity fields are missing: " + ", ".join(missing))
+    ordered = rows[required].sort_values(required[:2], kind="mergesort").copy()
+    for column in ("episode_start_timestamp", "index_timestamp"):
+        ordered[column] = pd.to_datetime(ordered[column], errors="raise").map(lambda value: value.isoformat())
+    payload = {
+        "t0": pd.Timestamp(t0).isoformat(),
+        "rows": ordered.astype(str).to_dict(orient="records"),
+    }
+    return sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 def _validate_output_paths(outputs: Iterable[Path], protected: Iterable[Path]) -> None:
     protected_resolved = {path.resolve() for path in protected}
     for output in outputs:
@@ -298,10 +652,37 @@ def main(argv: list[str] | None = None) -> int:
     config = load_simulation_calibration_config(args.config)
     if args.mode == "calibrate":
         try:
-            run_phase4b_calibration(config)
+            protected = [root / path for path in config.protected_inputs.values()]
+            result = run_phase4b_calibration(
+                config,
+                temporal_path=root / config.protected_inputs["temporal_index"],
+                features_path=root / config.protected_inputs["historical_features"],
+                orders_path=root / config.protected_inputs["orders"],
+                temporal_robustness_path=root / config.protected_inputs["phase3c_temporal"],
+                stage_b_audit_path=root / config.protected_inputs["phase4b_stage_b_audit"],
+                initialization_path=root / config.outputs["initialization"],
+                delivery_reference_path=root / config.outputs["delivery_reference"],
+                baseline_path=root / config.outputs["baseline_calibration"],
+                delivery_refit_path=root / config.outputs["delivery_refit"],
+                delivery_uncertainty_path=root / config.outputs["delivery_uncertainty"],
+                handoff_path=root / config.outputs["handoff_manifest"],
+                report_path=root / config.outputs["draft_report"],
+                additional_protected_paths=[
+                    path for path in protected
+                    if path not in {
+                        root / config.protected_inputs["temporal_index"],
+                        root / config.protected_inputs["historical_features"],
+                        root / config.protected_inputs["orders"],
+                        root / config.protected_inputs["phase3c_temporal"],
+                        root / config.protected_inputs["phase4b_stage_b_audit"],
+                    }
+                ],
+                semantics_path=root / config.protected_inputs["phase4a_semantics"],
+            )
         except CalibrationApprovalError as exc:
             print(f"researcher review required before Stage C: {exc}", file=sys.stderr)
             return 2
+        print(f"Phase 4B Stage C completed for {len(result.baseline_table)} opportunity regimes")
         return 0
     protected = [root / path for path in config.protected_inputs.values()]
     result = run_phase4b_audit(
