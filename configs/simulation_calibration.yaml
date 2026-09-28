@@ -1,5 +1,5 @@
 schema_version: 1
-stage: AUDIT_ONLY
+stage: CALIBRATION_APPROVED
 
 t0:
   rule: latest_instant_at_or_before_observation_end_minus_horizon
@@ -14,14 +14,49 @@ permitted_opportunity_families:
   - shifted_exponential
   - deterministic_periodic
 
-opportunity_registry: []
-researcher_approval: null
-solver_controls: null
+opportunity_registry:
+  - member_id: shifted_c7_m30
+    family: shifted_exponential
+    role: PRIMARY
+    cooldown_days: 7
+    mean_wait_days: 30
+    interval_days: null
+  - member_id: shifted_c14_m60
+    family: shifted_exponential
+    role: OPPORTUNITY_SENSITIVITY
+    cooldown_days: 14
+    mean_wait_days: 60
+    interval_days: null
+  - member_id: periodic_c7_i30
+    family: deterministic_periodic
+    role: STRUCTURAL_SENSITIVITY
+    cooldown_days: 7
+    mean_wait_days: null
+    interval_days: 30
+  - member_id: periodic_c14_i60
+    family: deterministic_periodic
+    role: STRUCTURAL_SENSITIVITY
+    cooldown_days: 14
+    mean_wait_days: null
+    interval_days: 60
+researcher_approval:
+  approval_id: phase4b-stage-c-explicit-researcher-approval
+  approval_date: "2026-09-28"
+solver_controls:
+  alpha_lower: -12.0
+  alpha_upper: -2.0
+  rate_tolerance: 0.00025
+  alpha_tolerance: 0.001
+  verification_tolerance: 0.00050
+  maximum_iterations: 40
+  stability_tolerance: 0.001
+  calibration_seeds: [41001, 41002, 41003, 41004, 41005, 41006, 41007, 41008, 41009, 41010, 41011, 41012]
+  verification_seeds: [42001, 42002, 42003, 42004, 42005, 42006, 42007, 42008, 42009, 42010, 42011, 42012, 42013, 42014, 42015, 42016, 42017, 42018, 42019, 42020]
 
 reference_conditions:
   price_exposure: baseline_no_scenario_shift
   delivery_process: empirical_coherent_pair
-  delivery_sensitivity: central_signed_days_proxy_pending
+  delivery_sensitivity: final_central_signed_days_proxy
   horizon_days: 180
   missing_delivery_contribution: zero_with_missing_indicator
 
@@ -31,6 +66,7 @@ delivery:
   refit_formula: repeat_within_180d ~ intercept + signed_delivery_difference_days
   refit_intercept_simulator_consumable: false
   uncertainty_representation: finite_named_signed_days_set
+  maximum_resampling_attempts: 100
 
 price:
   behavioural_status: SCENARIO_CONTROLLED
@@ -44,6 +80,7 @@ protected_inputs:
   phase3c_temporal: outputs/calibration/phase3c_temporal_robustness.csv
   phase3d_policy: configs/behavioural_parameter_policy.yaml
   phase4a_semantics: configs/simulation_semantics.yaml
+  orders: data/raw/olist_orders_dataset.csv
 
 outputs:
   t0_audit: outputs/calibration/phase4b_t0_audit.csv
@@ -53,3 +90,5 @@ outputs:
   delivery_refit: outputs/calibration/phase4b_delivery_refit.csv
   delivery_uncertainty: outputs/calibration/phase4b_delivery_uncertainty.csv
   handoff_manifest: outputs/calibration/phase4b_handoff_manifest.json
+  initialization: data/processed/olist_simulation_initialization.csv
+  delivery_reference: data/processed/olist_delivery_pair_reference.csv
