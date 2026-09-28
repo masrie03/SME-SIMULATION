@@ -76,6 +76,14 @@ from sme_sim.simulation.opportunity import (
     summarize_opportunity_plausibility,
     validate_candidate_assumption_table,
 )
+from sme_sim.simulation.delivery_calibration import (
+    DeliveryPair,
+    DeliveryReferenceResult,
+    DeliveryTransformationError,
+    build_delivery_pair_reference,
+    sample_delivery_pair,
+    transform_delivery_pair,
+)
 
 __all__ = [
     "BaselinePolicyClass",
@@ -87,6 +95,9 @@ __all__ = [
     "DecisionInputs",
     "DeliveryCoherenceError",
     "DeliveryPlan",
+    "DeliveryPair",
+    "DeliveryReferenceResult",
+    "DeliveryTransformationError",
     "EventType",
     "EventContractError",
     "HistoryState",
@@ -113,6 +124,7 @@ __all__ = [
     "advance_opportunity_sequence",
     "audit_initialization_population",
     "build_delivery_plan",
+    "build_delivery_pair_reference",
     "build_snapshot_repeat_target",
     "build_calibration_regime_id",
     "derive_t0",
@@ -128,10 +140,12 @@ __all__ = [
     "record_successful_repeat",
     "require_stage_c_approval",
     "select_initialization_snapshot",
+    "sample_delivery_pair",
     "state_from_initialization_row",
     "summarize_trace",
     "summarize_opportunity_plausibility",
     "transition_history_state",
+    "transform_delivery_pair",
     "validate_event_order",
     "validate_new_event_after_trigger",
     "validate_opportunity_for_decision",
