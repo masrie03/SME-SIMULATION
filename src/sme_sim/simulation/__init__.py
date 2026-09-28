@@ -99,6 +99,14 @@ from sme_sim.simulation.baseline_calibration import (
     solve_alpha_bisection,
     verify_alpha_stability,
 )
+from sme_sim.simulation.calibration_runner import (
+    Phase4BAuditResult,
+    Phase4BCalibrationResult,
+    build_phase4c_handoff_manifest,
+    render_phase4b_report,
+    run_phase4b_audit,
+    run_phase4b_calibration,
+)
 
 __all__ = [
     "BaselinePolicyClass",
@@ -133,6 +141,8 @@ __all__ = [
     "OpportunityMember",
     "OpportunityPlausibilitySummary",
     "OpportunityTrace",
+    "Phase4BAuditResult",
+    "Phase4BCalibrationResult",
     "SimulationSemantics",
     "SimulationCalibrationConfig",
     "SimulationEvent",
@@ -149,6 +159,7 @@ __all__ = [
     "build_delivery_uncertainty_set",
     "build_snapshot_repeat_target",
     "build_calibration_regime_id",
+    "build_phase4c_handoff_manifest",
     "check_monotonic_response",
     "derive_t0",
     "delivery_refit_intercept_as_alpha",
@@ -164,7 +175,10 @@ __all__ = [
     "price_exposure_from_adjustment",
     "realize_delivery_state",
     "record_successful_repeat",
+    "render_phase4b_report",
     "require_stage_c_approval",
+    "run_phase4b_audit",
+    "run_phase4b_calibration",
     "select_initialization_snapshot",
     "sample_delivery_pair",
     "solve_alpha_bisection",
