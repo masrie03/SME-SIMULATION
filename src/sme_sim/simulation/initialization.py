@@ -153,6 +153,12 @@ def audit_initialization_population(
     )
     if feature_source.duplicated(["customer_unique_id", "episode_index"]).any():
         raise InitializationError("Historical feature episode identity must be unique.")
+    keys = {"customer_unique_id", "episode_index"}
+    # The temporal episode artifact carries audit fields that intentionally
+    # overlap the Phase 2A feature artifact.  State validation must use the
+    # parsed feature-side values selected after the actual latest episode.
+    overlapping_feature_fields = (set(feature_source.columns) - keys) & set(resolved.columns)
+    resolved = resolved.drop(columns=sorted(overlapping_feature_fields))
     joined = resolved.merge(
         feature_source,
         on=["customer_unique_id", "episode_index"],

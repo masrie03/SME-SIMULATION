@@ -240,6 +240,16 @@ def test_phase4b_post_t0_purchase_cannot_change_initialization(semantics) -> Non
     pd.testing.assert_frame_equal(before, after)
 
 
+def test_phase4b_uses_feature_index_timestamp_when_episode_stream_also_has_column(semantics) -> None:
+    episodes = _phase4b_episodes()
+    episodes["index_timestamp"] = episodes["episode_completion_timestamp"].astype("string")
+    audit = audit_initialization_population(
+        episodes, _phase4b_features(), pd.Timestamp("2020-02-01"), semantics
+    )
+    assert pd.api.types.is_datetime64_any_dtype(audit.rows["index_timestamp"])
+    assert audit.rows["index_timestamp"].le(pd.Timestamp("2020-02-01")).all()
+
+
 def test_phase4b_latest_tie_is_rejected(semantics) -> None:
     episodes = _phase4b_episodes()
     duplicate = episodes.loc[episodes["customer_unique_id"].eq("B")].copy()
