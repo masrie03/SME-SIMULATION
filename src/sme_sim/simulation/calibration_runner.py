@@ -6,6 +6,7 @@ import argparse
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+import math
 from pathlib import Path
 import sys
 import time
@@ -144,6 +145,7 @@ def run_phase4b_audit(
 def run_phase4b_calibration(
     config: SimulationCalibrationConfig,
     *,
+    calibration_config_path: str | Path | None = None,
     temporal_path: str | Path | None = None,
     features_path: str | Path | None = None,
     orders_path: str | Path | None = None,
@@ -166,6 +168,7 @@ def run_phase4b_calibration(
         raise CalibrationApprovalError("Approved Stage C solver controls are missing.")
     required_paths = {
         "temporal_path": temporal_path, "features_path": features_path,
+        "calibration_config_path": calibration_config_path,
         "orders_path": orders_path, "temporal_robustness_path": temporal_robustness_path,
         "stage_b_audit_path": stage_b_audit_path, "initialization_path": initialization_path,
         "delivery_reference_path": delivery_reference_path, "baseline_path": baseline_path,
@@ -177,7 +180,7 @@ def run_phase4b_calibration(
     if omitted:
         raise ValueError("Stage C is missing required paths: " + ", ".join(omitted))
     inputs = tuple(map(Path, (
-        temporal_path, features_path, orders_path, temporal_robustness_path,
+        calibration_config_path, temporal_path, features_path, orders_path, temporal_robustness_path,
         stage_b_audit_path, *additional_protected_paths,
     )))
     outputs = tuple(map(Path, (
@@ -243,17 +246,7 @@ def run_phase4b_calibration(
         "source_observable_rows": int(historical["primary_outcome_observable"].eq(True).sum()),
     }
     uncertainty = build_delivery_uncertainty_set(refit, robustness)
-    uncertainty_table = pd.DataFrame([
-        {
-            "theta_delivery_signed_days": entry.value,
-            "provenance": "|".join(entry.provenance),
-            "parameterization": entry.parameterization,
-            "weight": None,
-            "probability": None,
-            "is_distribution": False,
-        }
-        for entry in uncertainty
-    ])
+    uncertainty_table = build_delivery_uncertainty_table(uncertainty)
 
     baseline_rows: list[dict[str, Any]] = []
     controls = config.solver_controls
@@ -352,6 +345,8 @@ def run_phase4b_calibration(
             "protected_hashes": True,
         },
         unresolved_fields=(),
+        protected_input_hashes=before,
+        calibration_config_sha256=before[str(Path(calibration_config_path).resolve())],
     )
     provisional = Phase4BCalibrationResult(
         t0=t0, target=target, cohort_identity_hash=cohort_hash,
@@ -369,7 +364,7 @@ def run_phase4b_calibration(
     _atomic_csv(baseline_table, Path(baseline_path))
     _atomic_csv(pd.DataFrame([refit_record]), Path(delivery_refit_path))
     _atomic_csv(uncertainty_table, Path(delivery_uncertainty_path))
-    _atomic_text(json.dumps(manifest, indent=2, default=str) + "\n", Path(handoff_path))
+    _atomic_text(json.dumps(manifest, indent=2, allow_nan=False) + "\n", Path(handoff_path))
     _atomic_text(render_phase4b_calibration_report(provisional), Path(report_path))
     after = _hash_paths(inputs)
     if before != after:
@@ -390,6 +385,8 @@ def build_phase4c_handoff_manifest(
     delivery_refit_record: dict[str, Any],
     acceptance_flags: dict[str, bool],
     unresolved_fields: Iterable[str],
+    protected_input_hashes: dict[str, str] | None = None,
+    calibration_config_sha256: str | None = None,
 ) -> dict[str, Any]:
     """Build a handoff only for an explicitly approved, fully accepted Stage C run."""
 
@@ -401,6 +398,8 @@ def build_phase4c_handoff_manifest(
         )
     if delivery_refit_record.get("delivery_refit_intercept_simulator_consumable") is not False:
         raise CalibrationApprovalError("Delivery-refit intercept must be marked non-consumable.")
+    if not protected_input_hashes or not calibration_config_sha256:
+        raise CalibrationApprovalError("Phase 4C handoff requires protected and configuration hashes.")
     if calibration_records is None:
         if alpha is None or regime_id is None:
             raise CalibrationApprovalError("Handoff requires calibration records.")
@@ -409,9 +408,41 @@ def build_phase4c_handoff_manifest(
         raise CalibrationApprovalError("Handoff requires one accepted alpha per opportunity registry member.")
     if not all(record.get("accepted") is True for record in calibration_records):
         raise CalibrationApprovalError("Handoff cannot include an unaccepted calibration regime.")
-    return {
+    expected_ids = [member.member_id for member in config.opportunity_registry]
+    actual_ids = [str(record.get("opportunity_registry_id")) for record in calibration_records]
+    if actual_ids != expected_ids:
+        raise CalibrationApprovalError("Handoff calibration registry IDs do not match the approved registry IDs.")
+    regime_records: list[dict[str, Any]] = []
+    for record in calibration_records:
+        copied = dict(record)
+        alpha_value = copied.pop("alpha")
+        copied["simulation_baseline"] = {
+            "alpha": alpha_value,
+            "simulator_consumable": True,
+            "semantic_role": "conditional_purchase_utility_intercept_per_realised_eligible_opportunity",
+        }
+        regime_records.append(copied)
+    controls = config.solver_controls
+    assert controls is not None
+    return _json_safe({
         "approved": True,
-        "opportunity_regimes": calibration_records,
+        "calibration_configuration": {
+            "configuration_sha256": calibration_config_sha256,
+            "approval_id": config.researcher_approval.approval_id if config.researcher_approval else None,
+            "t0": config.t0.approved_t0,
+            "observation_end": config.t0.approved_observation_end,
+            "horizon_days": config.t0.horizon_days,
+            "calibration_seeds": list(controls.calibration_seeds),
+            "verification_seeds": list(controls.verification_seeds),
+            "reference_conditions": {
+                "price_exposure": config.reference_conditions.price_exposure,
+                "delivery_process": config.reference_conditions.delivery_process,
+                "delivery_sensitivity": config.reference_conditions.delivery_sensitivity,
+                "missing_delivery_contribution": config.reference_conditions.missing_delivery_contribution,
+            },
+        },
+        "protected_input_hashes": dict(protected_input_hashes),
+        "opportunity_regimes": regime_records,
         "delivery_refit": {
             **delivery_refit_record,
             "delivery_refit_intercept_role": "NON_SIMULATOR_BASELINE",
@@ -424,7 +455,23 @@ def build_phase4c_handoff_manifest(
         },
         "acceptance_flags": dict(acceptance_flags),
         "unresolved_fields": [],
-    }
+    })
+
+
+def build_delivery_uncertainty_table(entries: Iterable[Any]) -> pd.DataFrame:
+    """Serialize the finite sensitivity set without probabilistic metadata."""
+
+    return pd.DataFrame([
+        {
+            "theta_delivery_signed_days": entry.value,
+            "provenance": "|".join(entry.provenance),
+            "parameterization": entry.parameterization,
+            "is_distribution": False,
+        }
+        for entry in entries
+    ], columns=[
+        "theta_delivery_signed_days", "provenance", "parameterization", "is_distribution"
+    ])
 
 
 def propose_opportunity_candidates(episodes: pd.DataFrame) -> pd.DataFrame:
@@ -607,6 +654,20 @@ def _read_stage_b_metrics(path: Path) -> dict[str, str]:
     return dict(zip(frame["metric"], frame["value"], strict=True))
 
 
+def _json_safe(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {str(key): _json_safe(nested) for key, nested in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(nested) for nested in value]
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, pd.Timestamp):
+        return value.isoformat()
+    if hasattr(value, "item") and callable(value.item):
+        return _json_safe(value.item())
+    return value
+
+
 def _cohort_identity_hash(rows: pd.DataFrame, t0: pd.Timestamp) -> str:
     required = ["customer_unique_id", "episode_index", "episode_start_timestamp", "index_timestamp"]
     missing = [column for column in required if column not in rows]
@@ -655,6 +716,7 @@ def main(argv: list[str] | None = None) -> int:
             protected = [root / path for path in config.protected_inputs.values()]
             result = run_phase4b_calibration(
                 config,
+                calibration_config_path=args.config,
                 temporal_path=root / config.protected_inputs["temporal_index"],
                 features_path=root / config.protected_inputs["historical_features"],
                 orders_path=root / config.protected_inputs["orders"],

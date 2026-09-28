@@ -5,6 +5,7 @@ from __future__ import annotations
 from hashlib import sha256
 from dataclasses import replace
 from pathlib import Path
+import json
 
 import pandas as pd
 import pytest
@@ -15,12 +16,14 @@ from sme_sim.simulation.calibration_config import (
     CalibrationStage,
 )
 from sme_sim.simulation.calibration_runner import (
+    build_delivery_uncertainty_table,
     build_phase4c_handoff_manifest,
     main,
     render_phase4b_report,
     run_phase4b_audit,
     run_phase4b_calibration,
 )
+from sme_sim.simulation.delivery_calibration import DeliveryUncertaintyEntry
 
 
 def _inputs(tmp_path: Path):
@@ -141,6 +144,7 @@ def test_handoff_manifest_carries_all_regimes_and_keeps_refit_intercept_separate
             "regime_id": f"regime-{index}",
             "alpha": -5.0 - index,
             "accepted": True,
+            "unused_parameter": float("nan"),
         }
         for index, member in enumerate(config.opportunity_registry)
     ]
@@ -155,8 +159,36 @@ def test_handoff_manifest_carries_all_regimes_and_keeps_refit_intercept_separate
         delivery_refit_record=refit,
         acceptance_flags={"all_regimes_accepted": True, "protected_hashes": True},
         unresolved_fields=(),
+        protected_input_hashes={"upstream.csv": "a" * 64},
+        calibration_config_sha256="b" * 64,
     )
     assert len(manifest["opportunity_regimes"]) == 4
+    assert manifest["opportunity_regimes"][0]["simulation_baseline"]["simulator_consumable"] is True
+    assert "alpha" not in manifest["opportunity_regimes"][0]
     assert "alpha" not in manifest["delivery_refit"]
     assert manifest["delivery_refit"]["delivery_refit_intercept_role"] == "NON_SIMULATOR_BASELINE"
     assert manifest["reference_price"]["theta_price"] == 0.0
+    json.dumps(manifest, allow_nan=False)
+
+    duplicated = [dict(calibrations[0]) for _ in calibrations]
+    with pytest.raises(CalibrationApprovalError, match="registry IDs"):
+        build_phase4c_handoff_manifest(
+            config,
+            calibration_records=duplicated,
+            delivery_refit_record=refit,
+            acceptance_flags={"accepted": True},
+            unresolved_fields=(),
+            protected_input_hashes={"upstream.csv": "a" * 64},
+            calibration_config_sha256="b" * 64,
+        )
+
+
+def test_uncertainty_artifact_has_no_weights_probabilities_or_selection_fields() -> None:
+    frame = build_delivery_uncertainty_table((
+        DeliveryUncertaintyEntry(-0.01, ("central_refit",)),
+        DeliveryUncertaintyEntry(0.0, ("zero_effect",)),
+    ))
+    assert list(frame.columns) == [
+        "theta_delivery_signed_days", "provenance", "parameterization", "is_distribution"
+    ]
+    assert not {"weight", "probability", "rank", "winner", "selected"} & set(frame.columns)

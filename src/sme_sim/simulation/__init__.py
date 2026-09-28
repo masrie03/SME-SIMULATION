@@ -1,4 +1,4 @@
-"""Typed Phase 4A semantic contracts; no simulation engine is implemented."""
+"""Typed Phase 4A semantics and Phase 4B calibration bridge; no engine."""
 
 from sme_sim.simulation.semantics import (
     BaselinePolicyClass,
@@ -96,7 +96,9 @@ from sme_sim.simulation.baseline_calibration import (
     apply_sweep_with_fixed_alpha,
     check_monotonic_response,
     evaluate_first_repeat_rate,
+    prepare_first_repeat_evaluator,
     solve_alpha_bisection,
+    summarize_seed_rates,
     verify_alpha_stability,
 )
 from sme_sim.simulation.calibration_runner import (
@@ -166,6 +168,7 @@ __all__ = [
     "draw_next_opportunity_time",
     "evaluate_conditional_decision_probability",
     "evaluate_first_repeat_rate",
+    "prepare_first_repeat_evaluator",
     "fit_central_delivery_proxy",
     "generate_first_repeat_opportunities",
     "load_simulation_semantics",
@@ -184,6 +187,7 @@ __all__ = [
     "solve_alpha_bisection",
     "state_from_initialization_row",
     "summarize_trace",
+    "summarize_seed_rates",
     "summarize_opportunity_plausibility",
     "transition_history_state",
     "transform_delivery_pair",
