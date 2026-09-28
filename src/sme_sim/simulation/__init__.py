@@ -155,6 +155,13 @@ from sme_sim.simulation.delivery_runtime import (
     realize_delivery_event,
     schedule_delivery_for_purchase,
 )
+from sme_sim.simulation.reporting import ReportingContractError, WeeklyAccumulator
+from sme_sim.simulation.results import (
+    RunMetrics,
+    SimulationDiagnostics,
+    SimulationResult,
+    WeeklyMetrics,
+)
 
 __all__ = [
     "BaselinePolicyClass",
@@ -279,4 +286,10 @@ __all__ = [
     "PendingDeliveryRegistry",
     "realize_delivery_event",
     "schedule_delivery_for_purchase",
+    "ReportingContractError",
+    "WeeklyAccumulator",
+    "RunMetrics",
+    "SimulationDiagnostics",
+    "SimulationResult",
+    "WeeklyMetrics",
 ]
