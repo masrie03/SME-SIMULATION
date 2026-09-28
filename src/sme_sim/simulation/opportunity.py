@@ -47,17 +47,27 @@ def draw_next_opportunity_time(
     eligible = pd.Timestamp(eligibility_time)
     if pd.isna(eligible):
         raise OpportunityContractError("eligibility_time must be valid.")
+    return eligible + pd.to_timedelta(draw_opportunity_wait_days(member, key), unit="D")
+
+
+def draw_opportunity_wait_days(
+    member: OpportunityMember,
+    key: RandomStreamKey,
+) -> float:
+    """Draw the shared strictly-positive wait used by calibration and simulation."""
+
     if member.family is OpportunityFamily.SHIFTED_EXPONENTIAL:
         if member.mean_wait_days is None or member.mean_wait_days <= 0:
             raise OpportunityContractError("shifted_exponential requires mean_wait_days.")
         uniform = float(create_keyed_rng(key).random())
-        wait = -float(member.mean_wait_days) * math.log1p(-uniform)
-        wait = max(wait, np.finfo(float).eps)
-        return eligible + pd.to_timedelta(wait, unit="D")
+        return max(
+            -float(member.mean_wait_days) * math.log1p(-uniform),
+            np.finfo(float).eps,
+        )
     if member.family is OpportunityFamily.DETERMINISTIC_PERIODIC:
         if member.interval_days is None or member.interval_days <= 0:
             raise OpportunityContractError("deterministic_periodic requires interval_days.")
-        return eligible + pd.to_timedelta(float(member.interval_days), unit="D")
+        return float(member.interval_days)
     raise OpportunityContractError(f"Opportunity family is not approved: {member.family!r}")
 
 

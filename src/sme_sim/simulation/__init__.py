@@ -72,9 +72,14 @@ from sme_sim.simulation.opportunity import (
     OpportunityContractError,
     OpportunityPlausibilitySummary,
     draw_next_opportunity_time,
+    draw_opportunity_wait_days,
     generate_first_repeat_opportunities,
     summarize_opportunity_plausibility,
     validate_candidate_assumption_table,
+)
+from sme_sim.simulation.opportunity_scheduler import (
+    OpportunityScheduler,
+    OpportunitySchedulingError,
 )
 from sme_sim.simulation.delivery_calibration import (
     DeliveryPair,
@@ -195,6 +200,7 @@ __all__ = [
     "derive_t0",
     "delivery_refit_intercept_as_alpha",
     "draw_next_opportunity_time",
+    "draw_opportunity_wait_days",
     "evaluate_conditional_decision_probability",
     "evaluate_first_repeat_rate",
     "prepare_first_repeat_evaluator",
@@ -227,6 +233,8 @@ __all__ = [
     "validate_candidate_assumption_table",
     "validate_semantics_with_experiment",
     "verify_alpha_stability",
+    "OpportunityScheduler",
+    "OpportunitySchedulingError",
     "ClockConfig",
     "PriceSensitivitySpec",
     "ProtectedArtifactSpec",
