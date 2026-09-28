@@ -4,6 +4,11 @@ stage: CALIBRATION_APPROVED
 t0:
   rule: latest_instant_at_or_before_observation_end_minus_horizon
   horizon_days: 180
+  approved_t0: "2018-03-02 15:00:37"
+  approved_observation_end: "2018-08-29 15:00:37"
+  expected_population_count: 52230
+  expected_repeat_count: 589
+  expected_unresolved_exclusions: 3677
 
 population:
   primary_scope: full_eligible_t0_cohort
@@ -81,6 +86,7 @@ protected_inputs:
   phase3d_policy: configs/behavioural_parameter_policy.yaml
   phase4a_semantics: configs/simulation_semantics.yaml
   orders: data/raw/olist_orders_dataset.csv
+  phase4b_stage_b_audit: outputs/calibration/phase4b_t0_audit.csv
 
 outputs:
   t0_audit: outputs/calibration/phase4b_t0_audit.csv
