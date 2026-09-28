@@ -143,6 +143,11 @@ from sme_sim.simulation.runtime_state import (
     make_purchase_id,
 )
 from sme_sim.simulation.event_queue import GlobalEventQueue, LiveOpportunityError
+from sme_sim.simulation.decision_runtime import (
+    OpportunityOutcome,
+    ScenarioInputs,
+    process_opportunity_event,
+)
 
 __all__ = [
     "BaselinePolicyClass",
@@ -259,4 +264,7 @@ __all__ = [
     "make_purchase_id",
     "GlobalEventQueue",
     "LiveOpportunityError",
+    "OpportunityOutcome",
+    "ScenarioInputs",
+    "process_opportunity_event",
 ]
