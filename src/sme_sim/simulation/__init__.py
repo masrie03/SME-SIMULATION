@@ -109,6 +109,26 @@ from sme_sim.simulation.calibration_runner import (
     run_phase4b_audit,
     run_phase4b_calibration,
 )
+from sme_sim.simulation.engine_config import (
+    ClockConfig,
+    PriceSensitivitySpec,
+    ProtectedArtifactSpec,
+    SimulationEngineConfig,
+    SimulationEngineConfigError,
+    TraceConfig,
+    TraceLevel,
+    load_simulation_engine_config,
+)
+from sme_sim.simulation.handoff import (
+    BoundDeliverySensitivity,
+    BoundOpportunityRegime,
+    BoundPriceSensitivity,
+    HandoffValidationError,
+    ValidatedSimulationHandoff,
+    hash_protected_inputs,
+    load_and_validate_handoff,
+    validate_output_isolation,
+)
 
 __all__ = [
     "BaselinePolicyClass",
@@ -198,4 +218,20 @@ __all__ = [
     "validate_candidate_assumption_table",
     "validate_semantics_with_experiment",
     "verify_alpha_stability",
+    "ClockConfig",
+    "PriceSensitivitySpec",
+    "ProtectedArtifactSpec",
+    "SimulationEngineConfig",
+    "SimulationEngineConfigError",
+    "TraceConfig",
+    "TraceLevel",
+    "load_simulation_engine_config",
+    "BoundDeliverySensitivity",
+    "BoundOpportunityRegime",
+    "BoundPriceSensitivity",
+    "HandoffValidationError",
+    "ValidatedSimulationHandoff",
+    "hash_protected_inputs",
+    "load_and_validate_handoff",
+    "validate_output_isolation",
 ]

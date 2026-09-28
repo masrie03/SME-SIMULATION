@@ -1,0 +1,60 @@
+schema_version: 1
+
+clock:
+  horizon_days: 364
+  reporting_interval_days: 7
+  periods: 52
+  endpoint: half_open
+
+queue:
+  architecture: global_min_heap
+  production_event_types: [delivery_realization, purchase_opportunity]
+
+approved_opportunity_registry_ids:
+  - shifted_c7_m30
+  - shifted_c14_m60
+  - periodic_c7_i30
+  - periodic_c14_i60
+
+price_sensitivity:
+  registry_id: zero_effect
+  theta_price: 0.0
+  provenance: phase3d_scenario_controlled_reference
+
+trace:
+  default_level: SUMMARY
+  full_trace_max_records: 100000
+
+protected_inputs:
+  initialization:
+    path: data/processed/olist_simulation_initialization.csv
+    sha256: eecd96b9814d9610083ae6055fe9ebcc90b80d3c7f246e71f87ad67f8a18a62f
+  delivery_reference:
+    path: data/processed/olist_delivery_pair_reference.csv
+    sha256: 7fd718d63fc8990e55d3c094d39ee22b11cfad0ac39bc492d722fe3ade2dbae9
+  baseline_calibration:
+    path: outputs/calibration/phase4b_baseline_calibration.csv
+    sha256: 8a249e12ac64299b025f01655795e50873104bc23c681e5519904fbedb4388d1
+  delivery_refit:
+    path: outputs/calibration/phase4b_delivery_refit.csv
+    sha256: 7f412f90e668b675faf4bc229620eee55f9fee03952cddba2c6bc37eecad1a4e
+  delivery_uncertainty:
+    path: outputs/calibration/phase4b_delivery_uncertainty.csv
+    sha256: 0aff0433cc253dc472dc9d6ac559953144879d9510d3ee7b31a1ed6dedc705a9
+  handoff_manifest:
+    path: outputs/calibration/phase4b_handoff_manifest.json
+    sha256: c2f56ecb3d8a4798b20f0c39dd2587fb5fc64dc7216651cc79a36db7018da1d0
+  phase4a_semantics:
+    path: configs/simulation_semantics.yaml
+    sha256: 6bee3a07304f3544a85f4cfd554609839d50f42e8962197e924376693cb86615
+  phase4b_config:
+    path: configs/simulation_calibration.yaml
+    sha256: 9a43a7dd94791b5b9d30100a49bc1ec9094a00aa57686faf03f15400fd27341d
+  phase3d_policy:
+    path: configs/behavioural_parameter_policy.yaml
+    sha256: e4243d1970a3af6c435f17677f4ba554444315fd7b605c81ca6166c28b4d6bdf
+
+outputs:
+  smoke_result: outputs/simulation/phase4c_smoke_result.json
+  smoke_weekly: outputs/simulation/phase4c_smoke_weekly.csv
+
