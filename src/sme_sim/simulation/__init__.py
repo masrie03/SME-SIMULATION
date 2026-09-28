@@ -162,6 +162,13 @@ from sme_sim.simulation.results import (
     SimulationResult,
     WeeklyMetrics,
 )
+from sme_sim.simulation.engine_rng import (
+    EngineRandomService,
+    RandomDomain,
+    RunIdentities,
+    derive_run_identities,
+)
+from sme_sim.simulation.trace import TraceCollector, TraceContractError, TraceRecord
 
 __all__ = [
     "BaselinePolicyClass",
@@ -292,4 +299,11 @@ __all__ = [
     "SimulationDiagnostics",
     "SimulationResult",
     "WeeklyMetrics",
+    "EngineRandomService",
+    "RandomDomain",
+    "RunIdentities",
+    "derive_run_identities",
+    "TraceCollector",
+    "TraceContractError",
+    "TraceRecord",
 ]
