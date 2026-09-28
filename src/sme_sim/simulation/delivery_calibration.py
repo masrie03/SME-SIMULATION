@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -31,6 +32,55 @@ class DeliveryReferenceResult:
     exclusions: pd.DataFrame
     valid_count: int
     excluded_count: int
+
+
+@dataclass(frozen=True)
+class DeliveryRefitResult:
+    """Delivery-only proxy refit; its intercept is never simulator alpha."""
+
+    delivery_refit_intercept: float
+    theta_delivery_signed_days: float
+    theta_clustered_se: float | None
+    theta_ci_lower: float | None
+    theta_ci_upper: float | None
+    term_names: tuple[str, ...]
+    n_observations: int
+    positives: int
+    n_clusters: int
+    converged: bool
+    warnings: tuple[str, ...]
+    estimator: str = "ordinary_mle_logit"
+    cluster_variable: str = "customer_unique_id"
+    used_fallback_estimator: bool = False
+    delivery_refit_intercept_simulator_consumable: bool = False
+
+    def to_record(self) -> dict[str, Any]:
+        return {
+            "delivery_refit_intercept": self.delivery_refit_intercept,
+            "delivery_refit_intercept_simulator_consumable": False,
+            "theta_delivery_signed_days": self.theta_delivery_signed_days,
+            "theta_clustered_se": self.theta_clustered_se,
+            "theta_ci_lower": self.theta_ci_lower,
+            "theta_ci_upper": self.theta_ci_upper,
+            "term_names": list(self.term_names),
+            "n_observations": self.n_observations,
+            "positives": self.positives,
+            "n_clusters": self.n_clusters,
+            "converged": self.converged,
+            "warnings": list(self.warnings),
+            "estimator": self.estimator,
+            "cluster_variable": self.cluster_variable,
+            "used_fallback_estimator": False,
+        }
+
+
+@dataclass(frozen=True)
+class DeliveryUncertaintyEntry:
+    """One finite sensitivity value plus all equivalent provenance labels."""
+
+    value: float
+    provenance: tuple[str, ...]
+    parameterization: str = "signed_delivery_difference_days"
 
 
 def build_delivery_pair_reference(
@@ -169,6 +219,128 @@ def transform_delivery_pair(
     return DeliveryPair(
         pair.source_customer_unique_id, pair.source_episode_index, pair.source_order_id,
         plan.estimated_duration_days, plan.signed_deviation_days, plan.actual_duration_days,
+    )
+
+
+def fit_central_delivery_proxy(frame: pd.DataFrame) -> DeliveryRefitResult:
+    """Fit the permitted full-population delivery-only ordinary-MLE proxy."""
+
+    from sme_sim.data.logistic_calibration import (  # lazy: optional estimator boundary
+        CalibrationModelConfig,
+        ModelDefinition,
+        fit_model,
+    )
+
+    required = {
+        "customer_unique_id", "primary_outcome_observable",
+        "repeat_within_180d", "signed_delivery_difference_days",
+    }
+    _require(frame, required, "delivery refit population")
+    outcome = pd.to_numeric(frame["repeat_within_180d"], errors="coerce")
+    delivery = pd.to_numeric(frame["signed_delivery_difference_days"], errors="coerce")
+    valid = (
+        frame["primary_outcome_observable"].eq(True)  # noqa: E712
+        & outcome.notna() & outcome.isin([0, 1])
+        & delivery.notna() & np.isfinite(delivery)
+    )
+    refit = frame.loc[valid, [
+        "customer_unique_id", "repeat_within_180d", "signed_delivery_difference_days"
+    ]].copy()
+    refit["repeat_within_180d"] = outcome.loc[valid].astype(int)
+    refit["signed_delivery_difference_days"] = delivery.loc[valid].astype(float)
+    # The reused Phase 3B fit primitive audits returning-event support even for
+    # non-M2 model names.  Retain the source marker when present; otherwise a
+    # neutral audit-only marker satisfies that interface and is not a predictor.
+    if "history_state_returning" in frame.columns:
+        refit["history_state_returning"] = pd.to_numeric(
+            frame.loc[valid, "history_state_returning"], errors="raise"
+        ).astype(int)
+    else:
+        refit["history_state_returning"] = 0
+    refit["temporal_split"] = "full_refit"
+    config = CalibrationModelConfig(
+        primary_model="DELIVERY_REFIT",
+        models={"DELIVERY_REFIT": ModelDefinition(("signed_delivery_difference_days",))},
+        outcome="repeat_within_180d",
+        training_split="full_refit",
+        evaluation_split="not_applicable",
+        cluster_variable="customer_unique_id",
+        estimator="ordinary_mle_logit",
+        class_rebalancing="none",
+        standardization="none",
+        random_split=False,
+        threshold_tuning="none",
+        interactions="none",
+        full_data_refit=True,
+    )
+    fitted = fit_model(refit, "DELIVERY_REFIT", config)
+    if tuple(fitted.coefficients) != ("const", "signed_delivery_difference_days"):
+        raise DeliveryTransformationError("Delivery refit returned an unexpected coefficient schema.")
+    intercept = fitted.coefficients["const"]
+    theta = fitted.coefficients["signed_delivery_difference_days"]
+    return DeliveryRefitResult(
+        delivery_refit_intercept=intercept.coefficient,
+        theta_delivery_signed_days=theta.coefficient,
+        theta_clustered_se=theta.clustered_se,
+        theta_ci_lower=theta.ci_lower,
+        theta_ci_upper=theta.ci_upper,
+        term_names=tuple(fitted.coefficients),
+        n_observations=fitted.n_observations,
+        positives=fitted.positives,
+        n_clusters=fitted.n_clusters,
+        converged=fitted.converged,
+        warnings=tuple(fitted.warnings),
+        estimator=fitted.estimator,
+        used_fallback_estimator=fitted.used_fallback_estimator,
+    )
+
+
+def delivery_refit_intercept_as_alpha(result: DeliveryRefitResult) -> float:
+    """Reject semantic misuse of the historical refit intercept."""
+
+    raise DeliveryTransformationError(
+        "The delivery-refit intercept is not simulator alpha; alpha requires opportunity-regime calibration."
+    )
+
+
+def build_delivery_uncertainty_set(
+    refit: DeliveryRefitResult,
+    temporal_robustness: pd.DataFrame,
+) -> tuple[DeliveryUncertaintyEntry, ...]:
+    """Build a finite, non-probabilistic same-scale signed-days sensitivity set."""
+
+    required = {
+        "specification_id", "delivery_feature", "delivery_coefficient", "fit_succeeded"
+    }
+    _require(temporal_robustness, required, "temporal robustness evidence")
+    expected_ids = {"T10", "T15", "T20", "T25"}
+    selected = temporal_robustness.loc[
+        temporal_robustness["specification_id"].isin(expected_ids)
+    ].copy()
+    if set(selected["specification_id"]) != expected_ids:
+        raise DeliveryTransformationError("Temporal evidence must contain T10/T15/T20/T25.")
+    if not selected["delivery_feature"].eq("signed_delivery_difference_days").all():
+        raise DeliveryTransformationError("Uncertainty evidence must use the same signed-days scale.")
+    if not selected["fit_succeeded"].eq(True).all():  # noqa: E712
+        raise DeliveryTransformationError("Temporal signed-days fit evidence must have succeeded.")
+    raw: list[tuple[float | None, str]] = [
+        (refit.theta_delivery_signed_days, "central_refit"),
+        (refit.theta_ci_lower, "clustered_ci_lower"),
+        (refit.theta_ci_upper, "clustered_ci_upper"),
+    ]
+    raw.extend(
+        (float(row.delivery_coefficient), str(row.specification_id))
+        for row in selected.sort_values("specification_id").itertuples(index=False)
+    )
+    raw.append((0.0, "zero_effect"))
+    grouped: dict[float, list[str]] = {}
+    for value, provenance in raw:
+        if value is None or not np.isfinite(value):
+            raise DeliveryTransformationError("Uncertainty entries must be finite.")
+        grouped.setdefault(float(value), []).append(provenance)
+    return tuple(
+        DeliveryUncertaintyEntry(value=value, provenance=tuple(labels))
+        for value, labels in grouped.items()
     )
 
 
