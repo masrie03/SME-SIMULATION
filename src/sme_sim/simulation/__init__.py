@@ -231,6 +231,20 @@ from sme_sim.simulation.benchmark_subsets import (
     build_nested_benchmark_subsets,
     canonical_benchmark_rank,
 )
+from sme_sim.simulation.performance_verification import (
+    BenchmarkMeasurement,
+    BenchmarkRequest,
+    BenchmarkStatus,
+    BenchmarkSummary,
+    MonitorOutcome,
+    PerformanceVerificationError,
+    ScalingDescription,
+    describe_scaling,
+    monitor_benchmark_process,
+    run_benchmark_child,
+    summarize_repetitions,
+    windows_process_memory_bytes,
+)
 
 __all__ = [
     "BaselinePolicyClass",
@@ -417,4 +431,16 @@ __all__ = [
     "BenchmarkSubsetError",
     "build_nested_benchmark_subsets",
     "canonical_benchmark_rank",
+    "BenchmarkMeasurement",
+    "BenchmarkRequest",
+    "BenchmarkStatus",
+    "BenchmarkSummary",
+    "MonitorOutcome",
+    "PerformanceVerificationError",
+    "ScalingDescription",
+    "describe_scaling",
+    "monitor_benchmark_process",
+    "run_benchmark_child",
+    "summarize_repetitions",
+    "windows_process_memory_bytes",
 ]
