@@ -245,6 +245,18 @@ from sme_sim.simulation.performance_verification import (
     summarize_repetitions,
     windows_process_memory_bytes,
 )
+from sme_sim.simulation.verification_runner import (
+    CertificationGateRecord,
+    Phase4DCampaignResult,
+    VerificationCampaignError,
+    decide_certification,
+    require_correctness_gates,
+    run_correctness_campaign,
+    run_full_cohort_campaign,
+    run_scaling_campaign,
+    validate_campaign_outputs,
+    verify_protected_inputs,
+)
 
 __all__ = [
     "BaselinePolicyClass",
@@ -443,4 +455,14 @@ __all__ = [
     "run_benchmark_child",
     "summarize_repetitions",
     "windows_process_memory_bytes",
+    "CertificationGateRecord",
+    "Phase4DCampaignResult",
+    "VerificationCampaignError",
+    "decide_certification",
+    "require_correctness_gates",
+    "run_correctness_campaign",
+    "run_full_cohort_campaign",
+    "run_scaling_campaign",
+    "validate_campaign_outputs",
+    "verify_protected_inputs",
 ]
