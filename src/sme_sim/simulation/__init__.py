@@ -225,6 +225,12 @@ from sme_sim.simulation.stress_verification import (
     certify_approved_mechanisms,
     validate_bound_opportunity_regime,
 )
+from sme_sim.simulation.benchmark_subsets import (
+    BenchmarkSubset,
+    BenchmarkSubsetError,
+    build_nested_benchmark_subsets,
+    canonical_benchmark_rank,
+)
 
 __all__ = [
     "BaselinePolicyClass",
@@ -407,4 +413,8 @@ __all__ = [
     "certify_approved_mechanisms",
     "MechanismBindingError",
     "validate_bound_opportunity_regime",
+    "BenchmarkSubset",
+    "BenchmarkSubsetError",
+    "build_nested_benchmark_subsets",
+    "canonical_benchmark_rank",
 ]
