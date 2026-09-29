@@ -214,6 +214,13 @@ from sme_sim.simulation.replay_verification import (
     compare_replays,
     run_fresh_process_replay,
 )
+from sme_sim.simulation.stress_verification import (
+    StressCase,
+    StressResult,
+    approved_failure_cases,
+    approved_load_cases,
+    run_stress_case,
+)
 
 __all__ = [
     "BaselinePolicyClass",
@@ -387,4 +394,9 @@ __all__ = [
     "canonical_behavioural_payload",
     "compare_replays",
     "run_fresh_process_replay",
+    "StressCase",
+    "StressResult",
+    "approved_failure_cases",
+    "approved_load_cases",
+    "run_stress_case",
 ]

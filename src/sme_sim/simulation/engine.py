@@ -92,6 +92,14 @@ def prepare_simulation_run(
         raise EngineContractError("delivery sensitivity differs from the protected handoff")
     if scenario.price_sensitivity.theta_price != 0.0:
         raise EngineContractError("nonzero production price sensitivity is not approved")
+    if not scenario.price_sensitivity.provenance.strip():
+        raise EngineContractError("price sensitivity provenance is missing")
+    approved_delivery_provenance = {
+        "central_refit", "clustered_ci_lower", "clustered_ci_upper",
+        "T10", "T15", "T20", "T25", "zero_effect",
+    }
+    if scenario.delivery_sensitivity.provenance not in approved_delivery_provenance:
+        raise EngineContractError("delivery sensitivity provenance is unsupported")
     if handoff.delivery_refit_intercept_simulator_consumable:
         raise EngineContractError("delivery nuisance intercept cannot enter the simulator")
     if handoff.opportunity_regime.member_id not in config.approved_opportunity_registry_ids:
