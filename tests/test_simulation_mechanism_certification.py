@@ -42,7 +42,23 @@ def test_all_regimes_have_exact_multi_agent_multi_seed_scheduler_parity() -> Non
         if record.category == "scheduling_parity_purchase_reset"
     ]
     assert {record.identifier for record in purchase_reset} == set(REGIMES)
-    assert all(record.passed and record.comparisons == 4 for record in purchase_reset)
+    assert all(record.passed and record.comparisons == 12 for record in purchase_reset)
+
+
+def test_each_parity_branch_certifies_at_least_twelve_renewals_per_agent_seed() -> None:
+    from sme_sim.simulation.stress_verification import certify_approved_mechanisms
+
+    records = certify_approved_mechanisms(
+        config_path=Path("configs/simulation_engine.yaml"),
+        repository_root=Path.cwd(),
+        seeds=(44001,),
+        agent_ids=("depth",),
+        sequence_count=12,
+    )
+    for category in ("scheduling_parity", "scheduling_parity_purchase_reset"):
+        branch = [record for record in records if record.category == category]
+        assert {record.identifier for record in branch} == set(REGIMES)
+        assert all(record.passed and record.comparisons == 12 for record in branch)
 
 
 def test_all_eight_signed_day_entries_are_consumable_and_provenance_bound() -> None:

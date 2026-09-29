@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pandas as pd
@@ -192,8 +193,26 @@ def test_final_report_distinguishes_certification_from_phase5_research() -> None
 def test_replay_evidence_requires_all_certification_checks() -> None:
     from sme_sim.simulation.verification_runner import replay_suite_passed
 
+    fresh_detail = json.dumps({
+        "regimes": ["periodic_c7_i30", "shifted_c7_m30"],
+        "seeds": [44002, 44003], "trace_levels": ["NONE", "FULL"],
+        "case_count": 8, "process_run_count": 16,
+    })
+    rng_detail = json.dumps({
+        "domains": [
+            "opportunity_wait", "purchase_bernoulli", "delivery_reference",
+            "delivery_resample_attempt",
+        ],
+        "record_fields": [
+            "domain", "agent", "sequence", "subdraw", "pairing_identity", "value",
+        ],
+        "isolation_cases": 4, "compared_other_domain_records": 36,
+    })
     rows = pd.DataFrame([
-        {"check": name, "passed": True}
+        {"check": name, "passed": True, "detail": (
+            fresh_detail if name == "fresh_process_hashseed"
+            else rng_detail if name == "rng_domain_isolation" else "ok"
+        )}
         for name in (
             "same_process_replay", "fresh_process_hashseed", "rng_domain_isolation",
             "crn_inert_price", "trace_invariance",

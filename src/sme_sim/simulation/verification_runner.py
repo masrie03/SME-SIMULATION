@@ -105,7 +105,30 @@ def replay_suite_passed(frame: pd.DataFrame) -> bool:
     passed = frame.loc[frame["passed"].map(
         lambda value: value is True or str(value).lower() == "true"
     ), "check"]
-    return set(passed) == _REQUIRED_REPLAY_CHECKS
+    if set(passed) != _REQUIRED_REPLAY_CHECKS:
+        return False
+    try:
+        fresh = json.loads(frame.loc[
+            frame["check"] == "fresh_process_hashseed", "detail"
+        ].iloc[0])
+        rng = json.loads(frame.loc[
+            frame["check"] == "rng_domain_isolation", "detail"
+        ].iloc[0])
+    except (IndexError, KeyError, TypeError, json.JSONDecodeError):
+        return False
+    return (
+        fresh.get("regimes") == ["periodic_c7_i30", "shifted_c7_m30"]
+        and fresh.get("seeds") == [44002, 44003]
+        and fresh.get("trace_levels") == ["NONE", "FULL"]
+        and fresh.get("case_count") == 8
+        and fresh.get("process_run_count") == 16
+        and rng.get("domains") == [domain.value for domain in RandomDomain]
+        and rng.get("record_fields") == [
+            "domain", "agent", "sequence", "subdraw", "pairing_identity", "value"
+        ]
+        and rng.get("isolation_cases") == 4
+        and rng.get("compared_other_domain_records") == 36
+    )
 
 
 def decide_certification(
@@ -183,9 +206,10 @@ def _certification_smoke_prepared(
     *,
     seed: int,
     trace_level: TraceLevel,
+    opportunity_registry_id: str = "periodic_c7_i30",
 ):
     engine_config = load_simulation_engine_config(root / "configs/simulation_engine.yaml")
-    handoff = load_and_validate_handoff(engine_config, root, "periodic_c7_i30")
+    handoff = load_and_validate_handoff(engine_config, root, opportunity_registry_id)
     delivery = pd.read_csv(_resolve(root, engine_config.protected_inputs["delivery_reference"].path))
     smoke_handoff, smoke_population = _synthetic_smoke_population(handoff)
     scenario = ScenarioInputs(
@@ -200,10 +224,16 @@ def _certification_smoke_prepared(
     )
 
 
-def certification_smoke_digest(root: Path, seed: int) -> str:
+def certification_smoke_digest(
+    root: Path,
+    seed: int,
+    opportunity_registry_id: str = "periodic_c7_i30",
+    trace_level: str = "NONE",
+) -> str:
     """Fresh-process entry point for deterministic certification replay."""
     return behavioural_digest(run_simulation(_certification_smoke_prepared(
-        root, seed=seed, trace_level=TraceLevel.NONE,
+        root, seed=seed, trace_level=TraceLevel(trace_level),
+        opportunity_registry_id=opportunity_registry_id,
     )))
 
 
@@ -222,41 +252,113 @@ def certify_replay_suite(root: Path) -> pd.DataFrame:
     code = (
         "from pathlib import Path; import sys; "
         "from sme_sim.simulation.verification_runner import certification_smoke_digest; "
-        "print(certification_smoke_digest(Path(sys.argv[1]), int(sys.argv[2])))"
+        "print(certification_smoke_digest(Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4]))"
     )
-    fresh = tuple(run_fresh_process_replay(FreshProcessReplayRequest(
-        command=(sys.executable, "-c", code, str(root), "44002"),
-        cwd=root, python_hash_seed=hash_seed,
-    )) for hash_seed in ("1", "99991"))
-    fresh_pass = (
-        all(item.returncode == 0 for item in fresh)
-        and fresh[0].stdout.strip() == fresh[1].stdout.strip() == same.left_digest
-    )
+    fresh_cases: list[tuple[str, int, str, str, str]] = []
+    fresh_pass = True
+    byte_equal = True
+    for registry_id in ("periodic_c7_i30", "shifted_c7_m30"):
+        for replay_seed in (44002, 44003):
+            for replay_trace in (TraceLevel.NONE, TraceLevel.FULL):
+                expected = certification_smoke_digest(
+                    root, replay_seed, registry_id, replay_trace.value,
+                )
+                processes = tuple(run_fresh_process_replay(FreshProcessReplayRequest(
+                    command=(
+                        sys.executable, "-c", code, str(root), str(replay_seed),
+                        registry_id, replay_trace.value,
+                    ),
+                    cwd=root, python_hash_seed=hash_seed,
+                )) for hash_seed in ("1", "99991"))
+                outputs = tuple(item.stdout.strip() for item in processes)
+                case_passed = (
+                    all(item.returncode == 0 for item in processes)
+                    and outputs[0] == outputs[1] == expected
+                )
+                fresh_pass = fresh_pass and case_passed
+                byte_equal = byte_equal and processes[0].stdout == processes[1].stdout
+                fresh_cases.append((
+                    registry_id, replay_seed, replay_trace.value,
+                    outputs[0], outputs[1],
+                ))
+    fresh_encoded = json.dumps(fresh_cases, separators=(",", ":"), sort_keys=True)
+    fresh_digest = sha256(fresh_encoded.encode("utf-8")).hexdigest()
+    fresh_detail = json.dumps({
+        "regimes": ["periodic_c7_i30", "shifted_c7_m30"],
+        "seeds": [44002, 44003],
+        "trace_levels": ["NONE", "FULL"],
+        "case_count": len(fresh_cases),
+        "process_run_count": len(fresh_cases) * 2,
+        "python_hash_seeds": [1, 99991],
+    }, sort_keys=True)
     rows.append({
         "check": "fresh_process_hashseed", "passed": fresh_pass,
-        "byte_equal": fresh[0].stdout == fresh[1].stdout,
+        "byte_equal": byte_equal,
         "numerical_equal": fresh_pass, "semantic_equal": fresh_pass,
-        "left_digest": fresh[0].stdout.strip(), "right_digest": fresh[1].stdout.strip(),
-        "detail": "independent processes with PYTHONHASHSEED 1 and 99991",
+        "left_digest": fresh_digest, "right_digest": fresh_digest,
+        "detail": fresh_detail,
     })
 
-    random = EngineRandomService(
+    def draw_records(
+        service: EngineRandomService,
+        domains: Iterable[RandomDomain],
+    ) -> tuple[dict[str, object], ...]:
+        return tuple({
+            "domain": domain.value,
+            "agent": agent,
+            "sequence": sequence,
+            "subdraw": subdraw,
+            "pairing_identity": service.pairing_identity,
+            "value": service.uniform(
+                domain, agent, sequence, subdraw_index=subdraw,
+            ),
+        } for domain in domains for agent, sequence, subdraw in (
+            ("phase4d-a", 1, 0),
+            ("phase4d-b", 2, 0),
+            ("phase4d-b", 2, 3),
+        ))
+
+    all_domains = tuple(RandomDomain)
+    baseline_service = EngineRandomService(
         master_seed=44002, pairing_identity=base.identities.pairing_identity,
     )
-    purchase_before = random.uniform(RandomDomain.PURCHASE_BERNOULLI, "phase4d", 2)
-    for subdraw in range(10):
-        random.uniform(
-            RandomDomain.DELIVERY_RESAMPLE_ATTEMPT, "phase4d", 2,
-            subdraw_index=subdraw,
+    baseline_records = draw_records(baseline_service, all_domains)
+    rng_pass = True
+    compared_records = 0
+    for perturbed_domain in all_domains:
+        perturbed = EngineRandomService(
+            master_seed=44002, pairing_identity=base.identities.pairing_identity,
         )
-    purchase_after = random.uniform(RandomDomain.PURCHASE_BERNOULLI, "phase4d", 2)
-    rng_pass = purchase_before == purchase_after
+        for extra in range(10):
+            perturbed.uniform(
+                perturbed_domain, "unused-extra-request", 99,
+                subdraw_index=extra,
+            )
+        other_domains = tuple(domain for domain in all_domains if domain is not perturbed_domain)
+        expected_other = tuple(
+            record for record in baseline_records
+            if record["domain"] in {domain.value for domain in other_domains}
+        )
+        actual_other = draw_records(perturbed, other_domains)
+        rng_pass = rng_pass and actual_other == expected_other
+        compared_records += len(actual_other)
+    record_digest = sha256(json.dumps(
+        baseline_records, sort_keys=True, separators=(",", ":"),
+    ).encode("utf-8")).hexdigest()
+    rng_detail = json.dumps({
+        "domains": [domain.value for domain in all_domains],
+        "record_fields": [
+            "domain", "agent", "sequence", "subdraw", "pairing_identity", "value"
+        ],
+        "isolation_cases": len(all_domains),
+        "compared_other_domain_records": compared_records,
+    }, sort_keys=True)
     rows.append({
         "check": "rng_domain_isolation", "passed": rng_pass,
         "byte_equal": rng_pass, "numerical_equal": rng_pass,
-        "semantic_equal": rng_pass, "left_digest": str(purchase_before),
-        "right_digest": str(purchase_after),
-        "detail": "extra delivery-resampling draws do not perturb purchase Bernoulli",
+        "semantic_equal": rng_pass, "left_digest": record_digest,
+        "right_digest": record_digest,
+        "detail": rng_detail,
     })
 
     delivery_frame = pd.DataFrame([asdict(item) for item in base.delivery_reference])
@@ -327,7 +429,7 @@ def run_correctness_campaign(root: Path, config: Phase4DVerificationConfig) -> P
     mechanisms = certify_approved_mechanisms(
         config_path=root / "configs/simulation_engine.yaml", repository_root=root,
         seeds=config.benchmark.seeds, agent_ids=("phase4d-a", "phase4d-b", "phase4d-c"),
-        sequence_count=5,
+        sequence_count=12,
     )
     _write_mechanisms(config, root, mechanisms)
     after = verify_protected_inputs(config, root)

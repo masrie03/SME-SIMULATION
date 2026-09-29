@@ -202,26 +202,39 @@ def certify_approved_mechanisms(
                 )
                 initial_timestamp = draw_next_opportunity_time(member, bound.t0, initial_key)
                 initial = scheduler.schedule_initial(state)
-                processed = advance_opportunity_sequence(state)
-                purchased = record_successful_repeat(
-                    processed,
-                    initial.event_time,
-                    next_eligibility_not_before=(
-                        initial.event_time + bound.opportunity_regime.cooldown_days
-                    ),
-                )
-                reset_base = initial_timestamp + pd.to_timedelta(
-                    bound.opportunity_regime.cooldown_days, unit="D"
-                )
-                reset_key = RandomStreamKey(
-                    seed, run_id, agent_id, 2, "opportunity_wait",
-                    "phase4d-purchase-reset-parity",
-                )
-                expected_reset = draw_next_opportunity_time(member, reset_base, reset_key)
-                successor = scheduler.schedule_after_purchase(purchased, initial.event_time)
-                expected_days = float((expected_reset - bound.t0) / pd.Timedelta(days=1))
-                purchase_parity = purchase_parity and successor.event_time == expected_days
-                purchase_comparisons += 1
+                current_event = initial
+                current_timestamp = initial_timestamp
+                for _ in range(sequence_count):
+                    processed = advance_opportunity_sequence(state)
+                    purchased = record_successful_repeat(
+                        processed,
+                        current_event.event_time,
+                        next_eligibility_not_before=(
+                            current_event.event_time + bound.opportunity_regime.cooldown_days
+                        ),
+                    )
+                    reset_base = current_timestamp + pd.to_timedelta(
+                        bound.opportunity_regime.cooldown_days, unit="D"
+                    )
+                    reset_key = RandomStreamKey(
+                        seed, run_id, agent_id,
+                        purchased.next_opportunity_sequence + 1,
+                        "opportunity_wait", "phase4d-purchase-reset-parity",
+                    )
+                    expected_reset = draw_next_opportunity_time(member, reset_base, reset_key)
+                    successor = scheduler.schedule_after_purchase(
+                        purchased, current_event.event_time,
+                    )
+                    expected_days = float(
+                        (expected_reset - bound.t0) / pd.Timedelta(days=1)
+                    )
+                    purchase_parity = (
+                        purchase_parity and successor.event_time == expected_days
+                    )
+                    purchase_comparisons += 1
+                    state = purchased
+                    current_event = successor
+                    current_timestamp = expected_reset
         records.append(MechanismAuditRecord(
             "scheduling_parity_purchase_reset", member_id, purchase_parity,
             purchase_comparisons, "timestamp", "phase4b_shared_wait_primitive",

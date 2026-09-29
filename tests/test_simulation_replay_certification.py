@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 import sys
+import json
 
 
 def test_canonical_replay_detects_exact_match_and_hidden_trajectory_mutation() -> None:
@@ -117,4 +118,38 @@ def test_full_trace_bounds_are_rejected_before_execution() -> None:
         validate_trace_request(config, level=TraceLevel.FULL, agents=257, retained_events=10)
     with pytest.raises(Phase4DVerificationConfigError, match="event limit"):
         validate_trace_request(config, level=TraceLevel.FULL, agents=2, retained_events=50001)
+
+
+def test_real_replay_suite_covers_both_regime_families_multiple_seeds_and_none_full() -> None:
+    from sme_sim.simulation.verification_runner import certify_replay_suite
+
+    frame = certify_replay_suite(Path.cwd())
+    fresh = frame.loc[frame["check"] == "fresh_process_hashseed"].iloc[0]
+    detail = json.loads(fresh["detail"])
+    assert detail["regimes"] == ["periodic_c7_i30", "shifted_c7_m30"]
+    assert detail["seeds"] == [44002, 44003]
+    assert detail["trace_levels"] == ["NONE", "FULL"]
+    assert detail["case_count"] == 8
+    assert detail["process_run_count"] == 16
+    assert bool(fresh["passed"])
+
+
+def test_real_rng_isolation_evidence_compares_complete_records_for_all_domains() -> None:
+    from sme_sim.simulation.verification_runner import certify_replay_suite
+
+    frame = certify_replay_suite(Path.cwd())
+    rng = frame.loc[frame["check"] == "rng_domain_isolation"].iloc[0]
+    detail = json.loads(rng["detail"])
+    assert detail["domains"] == [
+        "opportunity_wait",
+        "purchase_bernoulli",
+        "delivery_reference",
+        "delivery_resample_attempt",
+    ]
+    assert detail["record_fields"] == [
+        "domain", "agent", "sequence", "subdraw", "pairing_identity", "value"
+    ]
+    assert detail["isolation_cases"] == 4
+    assert detail["compared_other_domain_records"] == 36
+    assert bool(rng["passed"])
 
