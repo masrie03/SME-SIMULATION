@@ -528,3 +528,14 @@ When uncertain, prefer:
 - simple interpretable models over unnecessary complexity;
 - evidence-driven methodology over forcing the original proposal;
 - preserving previous verified work over opportunistic refactoring.
+## Periodic Repository Audits
+
+At major research milestones, a read-only repository audit may be requested.
+
+During an audit:
+- do not modify files;
+- do not refactor;
+- do not change methodology;
+- do not fix findings automatically;
+- report findings with severity and evidence;
+- stop for review before any corrective work.

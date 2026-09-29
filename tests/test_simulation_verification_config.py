@@ -58,6 +58,7 @@ def test_committed_phase4d_protocol_matches_frozen_researcher_decisions() -> Non
         "invariant_audit",
         "replay_audit",
         "stress_results",
+        "mechanism_audit",
         "performance",
         "memory",
         "trace_cost",

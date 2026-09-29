@@ -152,6 +152,20 @@ def test_final_report_distinguishes_certification_from_phase5_research() -> None
         limitations=("full cohort skipped for safety",),
         commit_hash="a" * 40,
         config_sha256="b" * 64,
+        microtrace=pd.DataFrame([{"case_id": "MT_A", "passed": True}]),
+        invariants=pd.DataFrame([{"name": "closed_population", "passed": True}]),
+        replay=pd.DataFrame([
+            {"check": name, "passed": True}
+            for name in (
+                "same_process_replay", "fresh_process_hashseed", "rng_domain_isolation",
+                "crn_inert_price", "trace_invariance",
+            )
+        ]),
+        stress=pd.DataFrame([{"case_id": "HORIZON_BOUNDARIES", "passed": True}]),
+        mechanisms=pd.DataFrame([
+            {"category": "scheduling_parity", "identifier": "shifted_c7_m30", "passed": True},
+            {"category": "delivery_uncertainty", "identifier": "central_refit", "passed": True},
+        ]),
     )
 
     report = render_phase4d_report(evidence)
@@ -164,6 +178,26 @@ def test_final_report_distinguishes_certification_from_phase5_research() -> None
     assert "No Phase 5 research scenario matrix was executed" in report
     assert "Phase 5 population remains deferred" in report
     assert "preferred opportunity regime" not in report.lower()
+    for heading in (
+        "Microtrace certification", "Invariant and reconciliation certification",
+        "Replay, RNG, CRN, and trace certification", "Failure injection and stress",
+        "Cross-phase parity, binding, and uncertainty", "Scaling evidence",
+    ):
+        assert heading in report
+
+
+def test_replay_evidence_requires_all_certification_checks() -> None:
+    from sme_sim.simulation.verification_runner import replay_suite_passed
+
+    rows = pd.DataFrame([
+        {"check": name, "passed": True}
+        for name in (
+            "same_process_replay", "fresh_process_hashseed", "rng_domain_isolation",
+            "crn_inert_price", "trace_invariance",
+        )
+    ])
+    assert replay_suite_passed(rows)
+    assert not replay_suite_passed(rows.iloc[:-1])
 
 
 def test_final_certification_payload_includes_g6_and_preserves_scaling_count() -> None:

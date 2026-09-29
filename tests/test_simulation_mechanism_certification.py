@@ -37,6 +37,12 @@ def test_all_regimes_have_exact_multi_agent_multi_seed_scheduler_parity() -> Non
     parity = [record for record in records if record.category == "scheduling_parity"]
     assert {record.identifier for record in parity} == set(REGIMES)
     assert all(record.passed and record.comparisons == 12 for record in parity)
+    purchase_reset = [
+        record for record in records
+        if record.category == "scheduling_parity_purchase_reset"
+    ]
+    assert {record.identifier for record in purchase_reset} == set(REGIMES)
+    assert all(record.passed and record.comparisons == 4 for record in purchase_reset)
 
 
 def test_all_eight_signed_day_entries_are_consumable_and_provenance_bound() -> None:
@@ -53,6 +59,7 @@ def test_all_eight_signed_day_entries_are_consumable_and_provenance_bound() -> N
     assert tuple(record.identifier for record in uncertainty) == UNCERTAINTY
     assert all(record.passed and record.units == "log_odds_per_signed_day" for record in uncertainty)
     assert all(record.provenance == record.identifier for record in uncertainty)
+    assert all("engine_consumed=true" in record.detail for record in uncertainty)
 
 
 def test_mechanism_evidence_schema_contains_no_selection_or_probability_fields() -> None:
