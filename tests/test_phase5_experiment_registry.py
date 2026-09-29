@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+import math
+
+import pytest
+
+
+def _config():
+    from sme_sim.simulation.experiment_config import load_phase5_experiment_config
+
+    return load_phase5_experiment_config("configs/phase5_experiment.yaml")
+
+
+def test_primary_registry_has_exactly_thirteen_unique_prespecified_scenarios() -> None:
+    from sme_sim.simulation.experiment_registry import build_primary_scenario_registry
+
+    cells = build_primary_scenario_registry(_config())
+    assert len(cells) == 13
+    assert len({cell.scenario_id for cell in cells}) == 13
+    assert [cell.scenario_id for cell in cells] == [
+        "P-10_D0", "P-5_D0", "P0_D0", "P+5_D0", "P+10_D0",
+        "P0_D-5", "P0_D-2", "P0_D+2", "P0_D+5",
+        "P-10_D-5", "P-10_D+5", "P+10_D-5", "P+10_D+5",
+    ]
+    assert {cell.price_change for cell in cells} == {-0.10, -0.05, 0.0, 0.05, 0.10}
+    assert {cell.delivery_shift_days for cell in cells} == {-5.0, -2.0, 0.0, 2.0, 5.0}
+    assert sum(cell.role == "INTERACTION_CORNER" for cell in cells) == 4
+    assert sum(cell.scenario_id == "P0_D0" for cell in cells) == 1
+    assert len(cells) != 25
+    assert all(cell.price_exposure == pytest.approx(math.log1p(cell.price_change)) for cell in cells)
+
+
+def test_opportunity_robustness_is_targeted_three_by_four_only() -> None:
+    from sme_sim.simulation.experiment_registry import build_opportunity_robustness_registry
+
+    cells = build_opportunity_robustness_registry(_config())
+    assert len(cells) == 12
+    assert {cell.context_id for cell in cells} == {"BASELINE", "FAVORABLE", "ADVERSE"}
+    assert {cell.opportunity_registry_id for cell in cells} == {
+        "shifted_c7_m30", "shifted_c14_m60", "periodic_c7_i30", "periodic_c14_i60",
+    }
+    assert all(cell.alpha_binding == "exact_protected_regime_alpha" for cell in cells)
+    assert not any(hasattr(cell, name) for cell in cells for name in ("rank", "winner", "score"))
+
+
+def test_delivery_uncertainty_registry_is_exact_three_by_eight() -> None:
+    from sme_sim.simulation.experiment_registry import build_delivery_uncertainty_registry
+
+    cells = build_delivery_uncertainty_registry(_config())
+    assert len(cells) == 24
+    assert {cell.delivery_shift_days for cell in cells} == {-5.0, 0.0, 5.0}
+    assert {cell.delivery_sensitivity_id for cell in cells} == {
+        "central_refit", "clustered_ci_lower", "clustered_ci_upper",
+        "T10", "T15", "T20", "T25", "zero_effect",
+    }
+    assert all(cell.price_change == 0.0 for cell in cells)
+    assert not any(hasattr(cell, name) for cell in cells for name in ("weight", "probability", "rank"))
+
+
+def test_price_uncertainty_shape_exists_but_is_locked_pending_phase5b() -> None:
+    from sme_sim.simulation.experiment_registry import (
+        Phase5RegistryError,
+        build_price_uncertainty_registry,
+        require_executable_price_sensitivity,
+    )
+
+    cells = build_price_uncertainty_registry(_config())
+    assert len(cells) == 9
+    assert {cell.price_sensitivity_id for cell in cells} == {"low", "central", "high"}
+    assert {cell.price_change for cell in cells} == {-0.10, 0.0, 0.10}
+    assert all(cell.locked and cell.theta_price is None for cell in cells)
+    with pytest.raises(Phase5RegistryError, match="Phase 5B"):
+        require_executable_price_sensitivity(_config(), "central")
+    assert require_executable_price_sensitivity(_config(), "zero_reference") == 0.0
+
+
+def test_no_cartesian_product_or_execution_path_is_created() -> None:
+    from sme_sim.simulation.experiment_registry import build_experiment_design_registry
+
+    registry = build_experiment_design_registry(_config())
+    assert len(registry.primary) == 13
+    assert len(registry.opportunity_robustness) == 12
+    assert len(registry.delivery_uncertainty) == 24
+    assert len(registry.price_uncertainty) == 9
+    assert registry.price_uncertainty_locked is True
+    assert registry.execution_enabled is False
+    assert not hasattr(registry, "cartesian_product")
