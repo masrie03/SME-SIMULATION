@@ -204,6 +204,16 @@ from sme_sim.simulation.invariant_audit import (
     InvariantAuditResult,
     audit_simulation_result,
 )
+from sme_sim.simulation.replay_verification import (
+    FreshProcessReplayRequest,
+    FreshProcessReplayResult,
+    ReplayAuditRecord,
+    ReplayEquality,
+    behavioural_digest,
+    canonical_behavioural_payload,
+    compare_replays,
+    run_fresh_process_replay,
+)
 
 __all__ = [
     "BaselinePolicyClass",
@@ -369,4 +379,12 @@ __all__ = [
     "InvariantAuditRecord",
     "InvariantAuditResult",
     "audit_simulation_result",
+    "FreshProcessReplayRequest",
+    "FreshProcessReplayResult",
+    "ReplayAuditRecord",
+    "ReplayEquality",
+    "behavioural_digest",
+    "canonical_behavioural_payload",
+    "compare_replays",
+    "run_fresh_process_replay",
 ]
