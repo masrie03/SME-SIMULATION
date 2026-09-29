@@ -199,6 +199,11 @@ from sme_sim.simulation.microtrace_verification import (
     certify_microtrace_catalog,
     execute_microtrace,
 )
+from sme_sim.simulation.invariant_audit import (
+    InvariantAuditRecord,
+    InvariantAuditResult,
+    audit_simulation_result,
+)
 
 __all__ = [
     "BaselinePolicyClass",
@@ -361,4 +366,7 @@ __all__ = [
     "approved_microtrace_catalog",
     "certify_microtrace_catalog",
     "execute_microtrace",
+    "InvariantAuditRecord",
+    "InvariantAuditResult",
+    "audit_simulation_result",
 ]
