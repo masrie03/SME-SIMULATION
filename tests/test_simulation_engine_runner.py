@@ -27,6 +27,25 @@ def test_smoke_output_writer_uses_canonical_schema(tmp_path: Path) -> None:
     assert "repeat_purchase_rate" not in table.columns
 
 
+def test_atomic_smoke_writer_preserves_behavioural_payload(tmp_path: Path) -> None:
+    from sme_sim.simulation.engine import run_simulation
+    from sme_sim.simulation.engine_runner import write_simulation_outputs
+    from test_simulation_engine import _prepared
+
+    result = run_simulation(_prepared())
+    summary = tmp_path / "summary.json"
+    weekly = tmp_path / "weekly.csv"
+    write_simulation_outputs(result, summary_path=summary, weekly_path=weekly)
+    first_summary = summary.read_bytes()
+    first_weekly = weekly.read_bytes()
+
+    write_simulation_outputs(result, summary_path=summary, weekly_path=weekly)
+
+    assert summary.read_bytes() == first_summary
+    assert weekly.read_bytes() == first_weekly
+    assert not list(tmp_path.glob(".*.tmp"))
+
+
 def test_runner_cli_has_one_explicit_member_and_no_grid_or_calibration_modes() -> None:
     from sme_sim.simulation.engine_runner import build_parser
 

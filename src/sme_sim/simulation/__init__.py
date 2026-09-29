@@ -189,6 +189,7 @@ from sme_sim.simulation.verification_config import (
     phase4d_protected_paths,
     validate_trace_request,
 )
+from sme_sim.simulation.atomic_io import atomic_write_dataframe_csv, atomic_write_text
 
 __all__ = [
     "BaselinePolicyClass",
@@ -342,4 +343,6 @@ __all__ = [
     "load_phase4d_verification_config",
     "phase4d_protected_paths",
     "validate_trace_request",
+    "atomic_write_dataframe_csv",
+    "atomic_write_text",
 ]

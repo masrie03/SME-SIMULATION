@@ -10,6 +10,7 @@ from typing import Sequence
 
 import pandas as pd
 
+from sme_sim.simulation.atomic_io import atomic_write_dataframe_csv, atomic_write_text
 from sme_sim.simulation.decision_runtime import ScenarioInputs
 from sme_sim.simulation.engine import prepare_simulation_run, run_simulation
 from sme_sim.simulation.engine_config import load_simulation_engine_config
@@ -59,8 +60,11 @@ def write_simulation_outputs(
         "diagnostics": asdict(result.diagnostics),
         "protected_artifact_hashes": dict(result.artifact_hashes),
     }
-    summary_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    pd.DataFrame([asdict(row) for row in result.weekly_metrics]).to_csv(weekly_path, index=False)
+    atomic_write_text(summary_path, json.dumps(payload, indent=2, sort_keys=True) + "\n")
+    atomic_write_dataframe_csv(
+        weekly_path,
+        pd.DataFrame([asdict(row) for row in result.weekly_metrics]),
+    )
 
 
 def guarded_write_outputs(
