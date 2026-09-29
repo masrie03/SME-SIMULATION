@@ -239,7 +239,7 @@ def _validate(config: Phase4DVerificationConfig) -> None:
     if config.certification_gates != tuple(CertificationGate):
         raise Phase4DVerificationConfigError("certification gates are frozen")
     expected_outputs = {
-        "microtrace_results", "invariant_audit", "replay_audit", "stress_results",
+        "microtrace_results", "invariant_audit", "replay_audit", "stress_results", "mechanism_audit",
         "performance", "memory", "trace_cost", "full_cohort", "certification", "report",
     }
     if set(config.outputs) != expected_outputs:

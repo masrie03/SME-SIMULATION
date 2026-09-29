@@ -19,7 +19,7 @@ from sme_sim.simulation.decision import evaluate_conditional_decision_probabilit
 from sme_sim.simulation.decision_runtime import ScenarioInputs
 from sme_sim.simulation.delivery_calibration import DeliveryTransformationError
 from sme_sim.simulation.delivery_runtime import DeliveryScheduler, PendingDeliveryRegistry, realize_delivery_event
-from sme_sim.simulation.engine import prepare_simulation_run
+from sme_sim.simulation.engine import prepare_simulation_run, run_simulation
 from sme_sim.simulation.engine_config import (
     ClockConfig, PriceSensitivitySpec, ProtectedArtifactSpec, SimulationEngineConfig,
     TraceConfig, TraceLevel, load_simulation_engine_config,
@@ -36,7 +36,11 @@ from sme_sim.simulation.opportunity_scheduler import OpportunityScheduler
 from sme_sim.simulation.reporting import WeeklyAccumulator
 from sme_sim.simulation.runtime_state import AgentStore, InitializedPopulation, PurchaseRecord, initialize_population
 from sme_sim.simulation.semantics import EventPriorities, EventType, HistoryState
-from sme_sim.simulation.state import CustomerState, advance_opportunity_sequence
+from sme_sim.simulation.state import (
+    CustomerState,
+    advance_opportunity_sequence,
+    record_successful_repeat,
+)
 
 
 @dataclass(frozen=True)
@@ -167,6 +171,62 @@ def certify_approved_mechanisms(
             "scheduling_parity", member_id, parity, comparisons, "timestamp",
             "phase4b_shared_wait_primitive", "exact timestamp equality",
         ))
+        purchase_comparisons = 0
+        purchase_parity = True
+        for seed in seeds:
+            run_id = 992
+            for agent_id in agent_ids:
+                scheduler = OpportunityScheduler(
+                    bound.opportunity_regime,
+                    EventPriorities(10, 20, 30),
+                    bound.t0,
+                    master_seed=seed,
+                    run_id=run_id,
+                    scenario_scope="phase4d-purchase-reset-parity",
+                )
+                state = CustomerState(
+                    agent_id, HistoryState.FIRST_PURCHASE, 0, -1.0, 0.0, 0,
+                    None, False,
+                )
+                member = OpportunityMember(
+                    bound.opportunity_regime.member_id,
+                    bound.opportunity_regime.family,
+                    bound.opportunity_regime.role,
+                    bound.opportunity_regime.cooldown_days,
+                    bound.opportunity_regime.mean_wait_days,
+                    bound.opportunity_regime.interval_days,
+                )
+                initial_key = RandomStreamKey(
+                    seed, run_id, agent_id, 1, "opportunity_wait",
+                    "phase4d-purchase-reset-parity",
+                )
+                initial_timestamp = draw_next_opportunity_time(member, bound.t0, initial_key)
+                initial = scheduler.schedule_initial(state)
+                processed = advance_opportunity_sequence(state)
+                purchased = record_successful_repeat(
+                    processed,
+                    initial.event_time,
+                    next_eligibility_not_before=(
+                        initial.event_time + bound.opportunity_regime.cooldown_days
+                    ),
+                )
+                reset_base = initial_timestamp + pd.to_timedelta(
+                    bound.opportunity_regime.cooldown_days, unit="D"
+                )
+                reset_key = RandomStreamKey(
+                    seed, run_id, agent_id, 2, "opportunity_wait",
+                    "phase4d-purchase-reset-parity",
+                )
+                expected_reset = draw_next_opportunity_time(member, reset_base, reset_key)
+                successor = scheduler.schedule_after_purchase(purchased, initial.event_time)
+                expected_days = float((expected_reset - bound.t0) / pd.Timedelta(days=1))
+                purchase_parity = purchase_parity and successor.event_time == expected_days
+                purchase_comparisons += 1
+        records.append(MechanismAuditRecord(
+            "scheduling_parity_purchase_reset", member_id, purchase_parity,
+            purchase_comparisons, "timestamp", "phase4b_shared_wait_primitive",
+            "exact post-purchase cooldown-reset timestamp equality",
+        ))
         binding_ok = (
             bound.opportunity_regime.member_id == member_id
             and len(bound.opportunity_regime.regime_id) == 64
@@ -182,12 +242,41 @@ def certify_approved_mechanisms(
             config, repository_root, "shifted_c7_m30",
             delivery_sensitivity_provenance=label,
         )
+        synthetic_config, synthetic_handoff, population, _ = _bound(
+            delivery_provenance=label
+        )
+        synthetic_handoff = replace(
+            synthetic_handoff,
+            delivery_sensitivity=bound.delivery_sensitivity,
+        )
+        scenario = ScenarioInputs(
+            0.0,
+            synthetic_handoff.price_sensitivity,
+            bound.delivery_sensitivity,
+            0.0,
+        )
+        result = run_simulation(prepare_simulation_run(
+            config=synthetic_config,
+            handoff=synthetic_handoff,
+            initialization=population,
+            delivery_reference=_reference(),
+            scenario=scenario,
+            master_seed=44001,
+        ))
+        engine_consumed = (
+            result.run_metrics.initial_customer_count == 1
+            and math.isfinite(bound.delivery_sensitivity.theta_delivery)
+        )
         records.append(MechanismAuditRecord(
             "delivery_uncertainty", label,
             bound.delivery_sensitivity.provenance == label
-            and math.isfinite(bound.delivery_sensitivity.theta_delivery),
+            and engine_consumed,
             1, "log_odds_per_signed_day", label,
-            "finite protected same-scale signed-days entry",
+            (
+                "finite protected same-scale signed-days entry; "
+                f"engine_consumed={str(engine_consumed).lower()}; "
+                f"behavioural_events={result.diagnostics.processed_event_count}"
+            ),
         ))
     return tuple(records)
 

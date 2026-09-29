@@ -87,6 +87,7 @@ outputs:
   invariant_audit: outputs/verification/phase4d_invariant_audit.csv
   replay_audit: outputs/verification/phase4d_replay_audit.csv
   stress_results: outputs/verification/phase4d_stress_results.csv
+  mechanism_audit: outputs/verification/phase4d_mechanism_audit.csv
   performance: outputs/verification/phase4d_performance.csv
   memory: outputs/verification/phase4d_memory.csv
   trace_cost: outputs/verification/phase4d_trace_cost.csv

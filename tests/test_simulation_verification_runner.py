@@ -184,6 +184,9 @@ def test_final_report_distinguishes_certification_from_phase5_research() -> None
         "Cross-phase parity, binding, and uncertainty", "Scaling evidence",
     ):
         assert heading in report
+    assert "Empirical seconds per processed event" in report
+    assert "Benchmark execution commit" in report
+    assert "Trace runtime ratio vs NONE" in report
 
 
 def test_replay_evidence_requires_all_certification_checks() -> None:

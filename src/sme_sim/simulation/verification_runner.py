@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from hashlib import sha256
 import json
 import os
@@ -23,6 +23,7 @@ from sme_sim.simulation.benchmark_subsets import build_nested_benchmark_subsets
 from sme_sim.simulation.decision_runtime import ScenarioInputs
 from sme_sim.simulation.engine import prepare_simulation_run, run_simulation
 from sme_sim.simulation.engine_config import TraceLevel, load_simulation_engine_config
+from sme_sim.simulation.engine_rng import EngineRandomService, RandomDomain
 from sme_sim.simulation.engine_runner import _synthetic_smoke_population
 from sme_sim.simulation.handoff import load_and_validate_handoff
 from sme_sim.simulation.invariant_audit import audit_simulation_result
@@ -31,7 +32,12 @@ from sme_sim.simulation.performance_verification import (
     BenchmarkMeasurement, BenchmarkRequest, BenchmarkStatus, describe_scaling,
     monitor_benchmark_process, summarize_repetitions, windows_process_memory_bytes,
 )
-from sme_sim.simulation.replay_verification import behavioural_digest, compare_replays
+from sme_sim.simulation.replay_verification import (
+    FreshProcessReplayRequest,
+    behavioural_digest,
+    compare_replays,
+    run_fresh_process_replay,
+)
 from sme_sim.simulation.stress_verification import (
     approved_failure_cases, approved_load_cases, certify_approved_mechanisms,
     run_stress_case,
@@ -77,6 +83,29 @@ class Phase4DReportEvidence:
     limitations: tuple[str, ...]
     commit_hash: str
     config_sha256: str
+    microtrace: pd.DataFrame = field(default_factory=pd.DataFrame)
+    invariants: pd.DataFrame = field(default_factory=pd.DataFrame)
+    replay: pd.DataFrame = field(default_factory=pd.DataFrame)
+    stress: pd.DataFrame = field(default_factory=pd.DataFrame)
+    mechanisms: pd.DataFrame = field(default_factory=pd.DataFrame)
+
+
+_REQUIRED_REPLAY_CHECKS = frozenset({
+    "same_process_replay",
+    "fresh_process_hashseed",
+    "rng_domain_isolation",
+    "crn_inert_price",
+    "trace_invariance",
+})
+
+
+def replay_suite_passed(frame: pd.DataFrame) -> bool:
+    if not {"check", "passed"}.issubset(frame.columns):
+        return False
+    passed = frame.loc[frame["passed"].map(
+        lambda value: value is True or str(value).lower() == "true"
+    ), "check"]
+    return set(passed) == _REQUIRED_REPLAY_CHECKS
 
 
 def decide_certification(
@@ -149,6 +178,123 @@ def validate_campaign_outputs(config: Phase4DVerificationConfig, root: Path) -> 
                 raise VerificationCampaignError(f"output aliases protected input: {output}")
 
 
+def _certification_smoke_prepared(
+    root: Path,
+    *,
+    seed: int,
+    trace_level: TraceLevel,
+):
+    engine_config = load_simulation_engine_config(root / "configs/simulation_engine.yaml")
+    handoff = load_and_validate_handoff(engine_config, root, "periodic_c7_i30")
+    delivery = pd.read_csv(_resolve(root, engine_config.protected_inputs["delivery_reference"].path))
+    smoke_handoff, smoke_population = _synthetic_smoke_population(handoff)
+    scenario = ScenarioInputs(
+        0.0, smoke_handoff.price_sensitivity,
+        smoke_handoff.delivery_sensitivity, 0.0,
+    )
+    return prepare_simulation_run(
+        config=engine_config, handoff=smoke_handoff,
+        initialization=smoke_population, delivery_reference=delivery,
+        scenario=scenario, master_seed=seed, emit_final_states=True,
+        trace_level=trace_level,
+    )
+
+
+def certification_smoke_digest(root: Path, seed: int) -> str:
+    """Fresh-process entry point for deterministic certification replay."""
+    return behavioural_digest(run_simulation(_certification_smoke_prepared(
+        root, seed=seed, trace_level=TraceLevel.NONE,
+    )))
+
+
+def certify_replay_suite(root: Path) -> pd.DataFrame:
+    rows: list[dict[str, object]] = []
+    base = _certification_smoke_prepared(root, seed=44002, trace_level=TraceLevel.NONE)
+    first = run_simulation(base); second = run_simulation(base)
+    same = compare_replays(first, second)
+    rows.append({
+        "check": "same_process_replay", "passed": same.semantic_equal,
+        "byte_equal": same.byte_equal, "numerical_equal": same.numerical_equal,
+        "semantic_equal": same.semantic_equal, "left_digest": same.left_digest,
+        "right_digest": same.right_digest, "detail": "identical prepared run replay",
+    })
+
+    code = (
+        "from pathlib import Path; import sys; "
+        "from sme_sim.simulation.verification_runner import certification_smoke_digest; "
+        "print(certification_smoke_digest(Path(sys.argv[1]), int(sys.argv[2])))"
+    )
+    fresh = tuple(run_fresh_process_replay(FreshProcessReplayRequest(
+        command=(sys.executable, "-c", code, str(root), "44002"),
+        cwd=root, python_hash_seed=hash_seed,
+    )) for hash_seed in ("1", "99991"))
+    fresh_pass = (
+        all(item.returncode == 0 for item in fresh)
+        and fresh[0].stdout.strip() == fresh[1].stdout.strip() == same.left_digest
+    )
+    rows.append({
+        "check": "fresh_process_hashseed", "passed": fresh_pass,
+        "byte_equal": fresh[0].stdout == fresh[1].stdout,
+        "numerical_equal": fresh_pass, "semantic_equal": fresh_pass,
+        "left_digest": fresh[0].stdout.strip(), "right_digest": fresh[1].stdout.strip(),
+        "detail": "independent processes with PYTHONHASHSEED 1 and 99991",
+    })
+
+    random = EngineRandomService(
+        master_seed=44002, pairing_identity=base.identities.pairing_identity,
+    )
+    purchase_before = random.uniform(RandomDomain.PURCHASE_BERNOULLI, "phase4d", 2)
+    for subdraw in range(10):
+        random.uniform(
+            RandomDomain.DELIVERY_RESAMPLE_ATTEMPT, "phase4d", 2,
+            subdraw_index=subdraw,
+        )
+    purchase_after = random.uniform(RandomDomain.PURCHASE_BERNOULLI, "phase4d", 2)
+    rng_pass = purchase_before == purchase_after
+    rows.append({
+        "check": "rng_domain_isolation", "passed": rng_pass,
+        "byte_equal": rng_pass, "numerical_equal": rng_pass,
+        "semantic_equal": rng_pass, "left_digest": str(purchase_before),
+        "right_digest": str(purchase_after),
+        "detail": "extra delivery-resampling draws do not perturb purchase Bernoulli",
+    })
+
+    delivery_frame = pd.DataFrame([asdict(item) for item in base.delivery_reference])
+    inert = prepare_simulation_run(
+        config=base.config, handoff=base.handoff,
+        initialization=base.initialization, delivery_reference=delivery_frame,
+        scenario=replace(base.scenario, price_adjustment=0.10),
+        master_seed=base.master_seed, emit_final_states=True,
+        trace_level=TraceLevel.NONE,
+    )
+    inert_result = run_simulation(inert)
+    crn = compare_replays(first, inert_result)
+    rows.append({
+        "check": "crn_inert_price", "passed": crn.semantic_equal,
+        "byte_equal": crn.byte_equal, "numerical_equal": crn.numerical_equal,
+        "semantic_equal": crn.semantic_equal, "left_digest": crn.left_digest,
+        "right_digest": crn.right_digest,
+        "detail": "theta_price=0 inert input change preserves trajectory",
+    })
+
+    trace_results = tuple(run_simulation(_certification_smoke_prepared(
+        root, seed=44002, trace_level=level,
+    )) for level in (TraceLevel.NONE, TraceLevel.SUMMARY, TraceLevel.FULL))
+    trace_digests = tuple(behavioural_digest(item) for item in trace_results)
+    trace_pass = len(set(trace_digests)) == 1
+    rows.append({
+        "check": "trace_invariance", "passed": trace_pass,
+        "byte_equal": trace_pass, "numerical_equal": trace_pass,
+        "semantic_equal": trace_pass, "left_digest": trace_digests[0],
+        "right_digest": trace_digests[-1],
+        "detail": "NONE/SUMMARY/FULL behavioural digests are identical",
+    })
+    frame = pd.DataFrame(rows)
+    if not replay_suite_passed(frame):
+        raise VerificationCampaignError("deterministic replay certification suite failed")
+    return frame
+
+
 def run_correctness_campaign(root: Path, config: Phase4DVerificationConfig) -> Phase4DCampaignResult:
     validate_campaign_outputs(config, root)
     before = verify_protected_inputs(config, root)
@@ -166,14 +312,14 @@ def run_correctness_campaign(root: Path, config: Phase4DVerificationConfig) -> P
         delivery_reference=delivery, scenario=scenario, master_seed=44001,
         emit_final_states=True, trace_level=TraceLevel.FULL,
     )
-    first = run_simulation(prepared); second = run_simulation(prepared)
+    first = run_simulation(prepared)
     invariant = audit_simulation_result(
         first,
         initial_agent_ids={state.agent_id for state in prepared.initial_states},
         expected_final_states=True,
     )
     _write_invariants(config, root, invariant.records)
-    replay = compare_replays(first, second)
+    replay = certify_replay_suite(root)
     _write_replay(config, root, replay)
 
     stress = tuple(run_stress_case(case) for case in (*approved_failure_cases(), *approved_load_cases()))
@@ -183,6 +329,7 @@ def run_correctness_campaign(root: Path, config: Phase4DVerificationConfig) -> P
         seeds=config.benchmark.seeds, agent_ids=("phase4d-a", "phase4d-b", "phase4d-c"),
         sequence_count=5,
     )
+    _write_mechanisms(config, root, mechanisms)
     after = verify_protected_inputs(config, root)
     gates = (
         CertificationGateRecord(CertificationGate.G1_MANUAL_SEMANTIC_CORRECTNESS,
@@ -190,8 +337,8 @@ def run_correctness_campaign(root: Path, config: Phase4DVerificationConfig) -> P
         CertificationGateRecord(CertificationGate.G2_INVARIANTS_RECONCILIATION,
                                 "PASS" if invariant.passed else "FAIL", f"{len(invariant.failed_checks)} failures"),
         CertificationGateRecord(CertificationGate.G3_DETERMINISTIC_REPRODUCIBILITY,
-                                "PASS" if replay.semantic_equal and all(item.passed for item in stress) else "FAIL",
-                                f"digest_equal={replay.semantic_equal}; stress={len(stress)}"),
+                                "PASS" if replay_suite_passed(replay) and all(item.passed for item in stress) else "FAIL",
+                                f"replay_checks={len(replay)}; stress={len(stress)}"),
         CertificationGateRecord(CertificationGate.G4_CROSS_PHASE_PARITY,
                                 "PASS" if all(item.passed for item in mechanisms) else "FAIL",
                                 f"mechanism_records={len(mechanisms)}"),
@@ -439,6 +586,10 @@ def build_final_certification_payload(
         "performance_status": g6_status,
         "certification_status": certification,
         "measurement_count": int(len(performance)),
+        "benchmark_execution_commits": sorted({
+            str(value) for value in performance.get("commit_hash", pd.Series(dtype=str))
+            if str(value)
+        }),
         "full_cohort_status": full_cohort_status,
         "commit_hash": commit_hash,
         "config_sha256": config_sha256,
@@ -456,6 +607,31 @@ def build_final_certification_payload(
     }
 
 
+def _measurement_from_row(row: pd.Series) -> BenchmarkMeasurement:
+    defaults: dict[str, object] = {
+        "request_id": "report-row", "agent_count": 0, "seed": 0,
+        "opportunity_registry_id": "unknown", "trace_mode": "NONE",
+        "output_mode": "aggregate_only", "preparation_nanoseconds": 0,
+        "engine_nanoseconds": 0, "serialization_nanoseconds": 0,
+        "end_to_end_nanoseconds": 0, "peak_working_set_bytes": 0,
+        "peak_working_set_source": "unknown", "tracemalloc_peak_bytes": 0,
+        "processed_events": 0, "opportunities": 0, "purchases": 0,
+        "realized_deliveries": 0, "pending_deliveries": 0,
+        "maximum_queue_size": 0, "events_per_second": 0.0,
+        "commit_hash": "", "config_sha256": "", "subset_sha256": "",
+        "environment": "", "diagnostic": "",
+    }
+    values = {
+        name: row.get(name, defaults.get(name))
+        for name in BenchmarkMeasurement.__dataclass_fields__
+        if name != "status"
+    }
+    return BenchmarkMeasurement(
+        status=BenchmarkStatus(str(row.get("status", BenchmarkStatus.COMPLETE.value))),
+        **values,
+    )
+
+
 def render_phase4d_report(evidence: Phase4DReportEvidence) -> str:
     primary = evidence.performance.loc[
         (evidence.performance["status"] == BenchmarkStatus.COMPLETE.value)
@@ -466,6 +642,13 @@ def render_phase4d_report(evidence: Phase4DReportEvidence) -> str:
     mad_seconds = float(statistics.median(abs(value - median_seconds) for value in seconds))
     peak_ws = int(primary["peak_working_set_bytes"].astype(int).max())
     full = evidence.full_cohort.iloc[0]
+    complete_measurements = tuple(
+        _measurement_from_row(row)
+        for _, row in evidence.performance.loc[
+            evidence.performance["status"] == BenchmarkStatus.COMPLETE.value
+        ].iterrows()
+    )
+    scaling = describe_scaling(complete_measurements)
     lines = [
         "# Olist Phase 4D Engine Verification and Performance Certification",
         "",
@@ -489,6 +672,86 @@ def render_phase4d_report(evidence: Phase4DReportEvidence) -> str:
     ]
     lines.extend(f"| {item['gate']} | {item['status']} | {item['detail']} |" for item in evidence.gates)
     lines.extend([
+        "",
+        "## Microtrace certification",
+        "",
+        "| Case | Passed |",
+        "|---|---:|",
+    ])
+    for _, row in evidence.microtrace.iterrows():
+        lines.append(f"| {row['case_id']} | {row['passed']} |")
+    lines.extend([
+        "",
+        "## Invariant and reconciliation certification",
+        "",
+        "| Invariant | Passed |",
+        "|---|---:|",
+    ])
+    for _, row in evidence.invariants.iterrows():
+        lines.append(f"| {row['name']} | {row['passed']} |")
+    lines.extend([
+        "",
+        "## Replay, RNG, CRN, and trace certification",
+        "",
+        "| Check | Passed | Detail |",
+        "|---|---:|---|",
+    ])
+    for _, row in evidence.replay.iterrows():
+        lines.append(f"| {row['check']} | {row['passed']} | {row.get('detail', '')} |")
+    lines.extend([
+        "",
+        "## Failure injection and stress",
+        "",
+        "| Case | Passed | Expected failure |",
+        "|---|---:|---:|",
+    ])
+    for _, row in evidence.stress.iterrows():
+        lines.append(
+            f"| {row['case_id']} | {row['passed']} | {row.get('expected_failure', '')} |"
+        )
+    lines.extend([
+        "",
+        "## Cross-phase parity, binding, and uncertainty",
+        "",
+        "| Category | Identifier | Passed | Comparisons | Provenance |",
+        "|---|---|---:|---:|---|",
+    ])
+    for _, row in evidence.mechanisms.iterrows():
+        lines.append(
+            f"| {row['category']} | {row['identifier']} | {row['passed']} | "
+            f"{row.get('comparisons', '')} | {row.get('provenance', '')} |"
+        )
+    benchmark_commits = tuple(sorted(set(
+        str(value) for value in evidence.performance.get("commit_hash", pd.Series(dtype=str))
+        if str(value)
+    )))
+    lines.extend([
+        "",
+        "## Runtime and memory protocol",
+        "",
+        "- Primary timing statistic: end-to-end wall-clock runtime from isolated child processes.",
+        "- Windows PeakWorkingSetSize measures whole-process peak working set; `tracemalloc` measures Python-managed peak allocation. They are not interchangeable.",
+        f"- Benchmark execution commit(s): {', '.join(f'`{item}`' for item in benchmark_commits) or 'unavailable'}",
+        f"- Final report/certification commit: `{evidence.commit_hash}`",
+        "",
+        "## Scaling evidence",
+        "",
+        "| Agents | Seed | End-to-end seconds | Engine seconds | Peak working set MiB | tracemalloc MiB | Events | Events/sec |",
+        "|---:|---:|---:|---:|---:|---:|---:|---:|",
+    ])
+    for _, row in evidence.performance.iterrows():
+        lines.append(
+            f"| {int(row['agent_count'])} | {int(row['seed'])} | "
+            f"{float(row['end_to_end_nanoseconds']) / 1e9:.3f} | "
+            f"{float(row['engine_nanoseconds']) / 1e9:.3f} | "
+            f"{float(row['peak_working_set_bytes']) / 1024**2:.3f} | "
+            f"{float(row['tracemalloc_peak_bytes']) / 1024**2:.3f} | "
+            f"{int(row['processed_events'])} | {float(row['events_per_second']):.3f} |"
+        )
+    lines.extend([
+        "",
+        f"Empirical seconds per processed event: {scaling.runtime_seconds_per_event:.9f}; empirical intercept: {scaling.intercept_seconds:.3f} seconds.",
+        scaling.limitation,
         "",
         "## Primary 10,000-agent performance evidence",
         "",
@@ -516,13 +779,22 @@ def render_phase4d_report(evidence: Phase4DReportEvidence) -> str:
         "",
         "## Trace cost and invariance",
         "",
-        "| Trace level | Retained records | Retained bytes | Behavioural digest |",
-        "|---|---:|---:|---|",
+        "| Trace level | Runtime seconds | Trace runtime ratio vs NONE | Peak working set MiB | tracemalloc MiB | Retained records | Retained bytes | Behavioural digest |",
+        "|---|---:|---:|---:|---:|---:|---:|---|",
     ])
+    none_runtime = float(evidence.trace_cost.loc[
+        evidence.trace_cost["trace_level"] == TraceLevel.NONE.value,
+        "runtime_nanoseconds",
+    ].iloc[0]) if "runtime_nanoseconds" in evidence.trace_cost else 0.0
     for _, row in evidence.trace_cost.iterrows():
+        runtime = float(row.get('runtime_nanoseconds', 0))
+        ratio = runtime / none_runtime if none_runtime else 0.0
         lines.append(
-            f"| {row['trace_level']} | {int(row['retained_trace_records'])} | "
-            f"{int(row['retained_trace_bytes'])} | `{row['behavioural_digest']}` |"
+            f"| {row['trace_level']} | {runtime / 1e9:.3f} | {ratio:.3f} | "
+            f"{float(row.get('peak_working_set_bytes', 0)) / 1024**2:.3f} | "
+            f"{float(row.get('tracemalloc_peak_bytes', 0)) / 1024**2:.3f} | "
+            f"{int(row['retained_trace_records'])} | {int(row['retained_trace_bytes'])} | "
+            f"`{row['behavioural_digest']}` |"
         )
     lines.extend([
         "",
@@ -543,11 +815,20 @@ def render_phase4d_report(evidence: Phase4DReportEvidence) -> str:
 def run_report_campaign(root: Path, config: Phase4DVerificationConfig) -> Phase4DReportEvidence:
     validate_campaign_outputs(config, root)
     hashes = verify_protected_inputs(config, root)
-    required = ("performance", "memory", "trace_cost", "full_cohort", "certification")
+    required = (
+        "microtrace_results", "invariant_audit", "replay_audit",
+        "stress_results", "mechanism_audit", "performance", "memory",
+        "trace_cost", "full_cohort", "certification",
+    )
     for name in required:
         if not _output(config, root, name).is_file():
             raise VerificationCampaignError(f"required Phase 4D evidence missing: {name}")
     performance = pd.read_csv(_output(config, root, "performance"))
+    microtrace = pd.read_csv(_output(config, root, "microtrace_results"))
+    invariants = pd.read_csv(_output(config, root, "invariant_audit"))
+    replay = pd.read_csv(_output(config, root, "replay_audit"))
+    stress = pd.read_csv(_output(config, root, "stress_results"))
+    mechanisms = pd.read_csv(_output(config, root, "mechanism_audit"))
     trace_cost = pd.read_csv(_output(config, root, "trace_cost"))
     full_cohort = pd.read_csv(_output(config, root, "full_cohort"))
     prior = json.loads(_output(config, root, "certification").read_text(encoding="utf-8"))
@@ -563,6 +844,9 @@ def run_report_campaign(root: Path, config: Phase4DVerificationConfig) -> Phase4
         runtime_target_seconds=config.performance_target.runtime_seconds,
         memory_target_bytes=config.performance_target.peak_working_set_bytes,
     )
+    if str(full_cohort.iloc[0]["status"]) != BenchmarkStatus.COMPLETE.value:
+        diagnostic = str(full_cohort.iloc[0].get("diagnostic", "full cohort limitation"))
+        payload["limitations"] = list(dict.fromkeys([*payload["limitations"], diagnostic]))
     payload["protected_before"] = hashes; payload["protected_after"] = verify_protected_inputs(config, root)
     atomic_write_text(_output(config, root, "certification"), json.dumps(payload, indent=2, sort_keys=True) + "\n")
     evidence = Phase4DReportEvidence(
@@ -573,6 +857,8 @@ def run_report_campaign(root: Path, config: Phase4DVerificationConfig) -> Phase4
         protected_hashes_equal=payload["protected_before"] == payload["protected_after"],
         limitations=tuple(payload["limitations"]), commit_hash=commit_hash,
         config_sha256=config_sha256,
+        microtrace=microtrace, invariants=invariants, replay=replay,
+        stress=stress, mechanisms=mechanisms,
     )
     atomic_write_text(_output(config, root, "report"), render_phase4d_report(evidence))
     if hashes != verify_protected_inputs(config, root):
@@ -610,7 +896,15 @@ def _write_microtrace(config, root, results):
     for item in results:
         rows.append({"case_id":item.case_id,"passed":item.passed,"mismatches":"|".join(item.mismatches),
                      "expected_event_order":json.dumps(item.oracle.expected_event_order),
-                     "actual_event_order":json.dumps(item.actual_event_order)})
+                     "actual_event_order":json.dumps(item.actual_event_order),
+                     "expected_state":json.dumps(dict(item.oracle.expected_state),default=str,sort_keys=True),
+                     "actual_state":json.dumps(dict(item.actual_state),default=str,sort_keys=True),
+                     "expected_accounting":json.dumps(dict(item.oracle.expected_accounting),default=str,sort_keys=True),
+                     "actual_accounting":json.dumps(dict(item.actual_accounting),default=str,sort_keys=True),
+                     "expected_probability":item.oracle.expected_probability,
+                     "actual_probability":item.actual_probability,
+                     "expected_uniform":item.oracle.expected_uniform,
+                     "actual_uniform":item.actual_uniform})
     atomic_write_dataframe_csv(_output(config,root,"microtrace_results"),pd.DataFrame(rows))
 
 
@@ -621,11 +915,14 @@ def _write_invariants(config, root, records):
 
 
 def _write_replay(config, root, replay):
-    atomic_write_dataframe_csv(_output(config,root,"replay_audit"),pd.DataFrame([{
-        "check":"identical_run_replay","byte_equal":replay.byte_equal,
-        "numerical_equal":replay.numerical_equal,"semantic_equal":replay.semantic_equal,
-        "left_digest":replay.left_digest,"right_digest":replay.right_digest,
-        "mismatches":"|".join(replay.mismatches)}]))
+    if not isinstance(replay, pd.DataFrame):
+        replay = pd.DataFrame([{
+            "check":"same_process_replay","passed":replay.semantic_equal,
+            "byte_equal":replay.byte_equal,
+            "numerical_equal":replay.numerical_equal,"semantic_equal":replay.semantic_equal,
+            "left_digest":replay.left_digest,"right_digest":replay.right_digest,
+            "detail":"|".join(replay.mismatches)}])
+    atomic_write_dataframe_csv(_output(config,root,"replay_audit"),replay)
 
 
 def _write_stress(config, root, results):
@@ -633,6 +930,14 @@ def _write_stress(config, root, results):
         "case_id":r.case_id,"passed":r.passed,"expected_failure":r.expected_failure,
         "observed_exception_type":r.observed_exception_type,"diagnostic":r.diagnostic,
         "observations":json.dumps(dict(r.observations),default=str,sort_keys=True)} for r in results]))
+
+
+def _write_mechanisms(config, root, results):
+    atomic_write_dataframe_csv(_output(config,root,"mechanism_audit"),pd.DataFrame([{
+        "category":r.category,"identifier":r.identifier,"passed":r.passed,
+        "comparisons":r.comparisons,"units":r.units,"provenance":r.provenance,
+        "detail":r.detail,
+    } for r in results]))
 
 
 def _write_performance(config, root, rows):
