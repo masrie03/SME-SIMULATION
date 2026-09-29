@@ -139,4 +139,15 @@ No opportunity process or conditional baseline has been calibrated at Phase 4A c
 - `retention_rate`, `opportunity_to_purchase_conversion_rate`, and `purchases_per_customer` have different denominators and are never conflated. A zero opportunity denominator produces an undefined/null conversion value.
 - Each run consumes exactly one protected, already-calibrated opportunity member and its alpha. Price/delivery sensitivity or scenario sweeps hold that alpha fixed; the engine contains no calibration, refit, ranking, or automatic member-selection path.
 - Production price sensitivity remains the Phase 3D zero-effect scenario-controlled reference. This is not evidence that real-world price has no effect.
-- Phase 4C has been exercised only through deterministic synthetic smoke verification. Phase 4D stress verification, production comparisons, and Phase 5 repeated experiments remain deferred.
+- Phase 4C was initially exercised through deterministic synthetic smoke verification; Phase 4D subsequently certifies the frozen engine with layered semantic, integrity, reproducibility, stress, and performance evidence. Phase 5 repeated experiments remain deferred.
+
+## Phase 4D engine certification
+
+- Phase 4D uses layered certification: independently oracled microtraces, invariant/reconciliation audits, deterministic replay and RNG/CRN isolation, exact Phase 4B/4C scheduling parity, integrity checks, and performance evidence.
+- The operational performance target is one 10,000-agent, 52-period, one-seed run below 60 seconds and 2 GiB peak process working set. This is an explicit project interpretation of ambiguous proposal wording, not a claim that the proposal unambiguously specified one seed.
+- Five dedicated benchmark seeds (`44001`–`44005`) and deterministic SHA-256-ranked benchmark subsets are technical evidence only. They do not define the Phase 5 population or research seed registry.
+- Runtime uses end-to-end wall time as the primary statistic; engine-only time remains diagnostic. Whole-process Windows peak working set and Python `tracemalloc` peak are reported separately because they measure different memory concepts.
+- The sequential 30-seed cost is `30 × median single-seed runtime` and is labelled `PROJECTED`; no production 30-seed research batch is executed in Phase 4D.
+- The full 52,230-agent workload is not launched when the largest measured-cohort evidence strongly projects beyond the approved 900-second or 4-GiB abort ceiling. Such a safety skip is a performance limitation, not a semantic failure, and never authorizes silent downsampling.
+- Correctness Gates 1–5 determine scientific engine certification. A performance target miss with those gates green yields `PASS_WITH_PERFORMANCE_LIMITATION`, not `FAIL`.
+- Phase 4D does not recalibrate alpha, refit behaviour, introduce a nonzero production price sensitivity, rank opportunity regimes, select the Phase 5 population, or execute the Phase 5 scenario matrix.

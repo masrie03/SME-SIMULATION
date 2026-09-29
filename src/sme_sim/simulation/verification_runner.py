@@ -12,6 +12,8 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import time
+import tracemalloc
 from typing import Iterable, Sequence
 
 import pandas as pd
@@ -27,9 +29,9 @@ from sme_sim.simulation.invariant_audit import audit_simulation_result
 from sme_sim.simulation.microtrace_verification import approved_microtrace_catalog, certify_microtrace_catalog
 from sme_sim.simulation.performance_verification import (
     BenchmarkMeasurement, BenchmarkRequest, BenchmarkStatus, describe_scaling,
-    monitor_benchmark_process, summarize_repetitions,
+    monitor_benchmark_process, summarize_repetitions, windows_process_memory_bytes,
 )
-from sme_sim.simulation.replay_verification import compare_replays
+from sme_sim.simulation.replay_verification import behavioural_digest, compare_replays
 from sme_sim.simulation.stress_verification import (
     approved_failure_cases, approved_load_cases, certify_approved_mechanisms,
     run_stress_case,
@@ -38,6 +40,7 @@ from sme_sim.simulation.verification_config import (
     CertificationGate, CertificationStatus, PerformanceStatus,
     Phase4DVerificationConfig, load_phase4d_verification_config,
 )
+from sme_sim.simulation.trace import TraceCollector
 
 
 class VerificationCampaignError(RuntimeError):
@@ -60,6 +63,20 @@ class Phase4DCampaignResult:
     protected_before: tuple[tuple[str, str], ...]
     protected_after: tuple[tuple[str, str], ...]
     limitations: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Phase4DReportEvidence:
+    certification_status: str
+    performance_status: str
+    gates: tuple[dict[str, object], ...]
+    performance: pd.DataFrame
+    trace_cost: pd.DataFrame
+    full_cohort: pd.DataFrame
+    protected_hashes_equal: bool
+    limitations: tuple[str, ...]
+    commit_hash: str
+    config_sha256: str
 
 
 def decide_certification(
@@ -328,6 +345,241 @@ def run_full_cohort_campaign(root: Path, config: Phase4DVerificationConfig) -> P
     return result
 
 
+def run_trace_cost_campaign(root: Path, config: Phase4DVerificationConfig) -> pd.DataFrame:
+    """Measure bounded trace overhead without entering the research scenario matrix."""
+    validate_campaign_outputs(config, root)
+    before = verify_protected_inputs(config, root)
+    engine_config = load_simulation_engine_config(root / "configs/simulation_engine.yaml")
+    handoff = load_and_validate_handoff(engine_config, root, "periodic_c7_i30")
+    delivery = pd.read_csv(_resolve(root, engine_config.protected_inputs["delivery_reference"].path))
+    smoke_handoff, smoke_population = _synthetic_smoke_population(handoff)
+    scenario = ScenarioInputs(0.0, smoke_handoff.price_sensitivity,
+                              smoke_handoff.delivery_sensitivity, 0.0)
+    rows: list[dict[str, object]] = []
+    for level in (TraceLevel.NONE, TraceLevel.SUMMARY, TraceLevel.FULL):
+        prepared = prepare_simulation_run(
+            config=engine_config, handoff=smoke_handoff, initialization=smoke_population,
+            delivery_reference=delivery, scenario=scenario, master_seed=44001,
+            emit_final_states=True, trace_level=level,
+        )
+        prepared = replace(prepared, trace_collector=TraceCollector(
+            level=level,
+            full_trace_max_records=config.trace.maximum_full_events,
+        ))
+        tracemalloc.start(); started = time.perf_counter_ns()
+        result = run_simulation(prepared)
+        runtime = time.perf_counter_ns() - started
+        _, python_peak = tracemalloc.get_traced_memory(); tracemalloc.stop()
+        _, process_peak = windows_process_memory_bytes(os.getpid())
+        encoded = json.dumps(
+            [asdict(record) for record in result.trace_records],
+            default=str, sort_keys=True, separators=(",", ":"),
+        ).encode("utf-8")
+        rows.append({
+            "trace_level": level.value,
+            "agent_count": len(prepared.initial_states),
+            "runtime_nanoseconds": runtime,
+            "peak_working_set_bytes": process_peak,
+            "tracemalloc_peak_bytes": python_peak,
+            "retained_trace_records": len(result.trace_records),
+            "retained_trace_bytes": len(encoded),
+            "behavioural_digest": behavioural_digest(result),
+        })
+    frame = pd.DataFrame(rows)
+    if frame["behavioural_digest"].nunique() != 1:
+        raise VerificationCampaignError("trace mode changed behavioural trajectory")
+    atomic_write_dataframe_csv(_output(config, root, "trace_cost"), frame)
+    after = verify_protected_inputs(config, root)
+    if before != after:
+        raise VerificationCampaignError("protected hashes changed during trace-cost campaign")
+    return frame
+
+
+def build_final_certification_payload(
+    *,
+    prior: dict[str, object],
+    performance: pd.DataFrame,
+    full_cohort_status: str,
+    commit_hash: str,
+    config_sha256: str,
+    runtime_target_seconds: float,
+    memory_target_bytes: int,
+) -> dict[str, object]:
+    primary = performance.loc[
+        (performance["status"] == BenchmarkStatus.COMPLETE.value)
+        & (performance["agent_count"].astype(int) == 10_000)
+    ].copy()
+    if len(primary) != 5:
+        raise VerificationCampaignError("exactly five completed 10,000-agent measurements are required")
+    seconds = tuple(primary["end_to_end_nanoseconds"].astype(float) / 1e9)
+    median_seconds = float(statistics.median(seconds))
+    mad_seconds = float(statistics.median(abs(value - median_seconds) for value in seconds))
+    peak_working_set = int(primary["peak_working_set_bytes"].astype(int).max())
+    target_met = median_seconds < runtime_target_seconds and peak_working_set < memory_target_bytes
+    g6_status = PerformanceStatus.TARGET_MET.value if target_met else PerformanceStatus.TARGET_NOT_MET.value
+    gates = [dict(item) for item in prior["gates"] if item["gate"] != CertificationGate.G6_PERFORMANCE_STATUS.value]
+    gates.append({
+        "gate": CertificationGate.G6_PERFORMANCE_STATUS.value,
+        "status": g6_status,
+        "detail": (
+            f"10k median end-to-end {median_seconds:.3f}s; "
+            f"peak working set {peak_working_set} bytes"
+        ),
+    })
+    correctness_pass = all(item["status"] == "PASS" for item in gates[:5])
+    certification = (
+        CertificationStatus.FAIL.value if not correctness_pass
+        else CertificationStatus.PASS.value if target_met and full_cohort_status == BenchmarkStatus.COMPLETE.value
+        else CertificationStatus.PASS_WITH_PERFORMANCE_LIMITATION.value
+    )
+    limitations = list(prior.get("limitations", []))
+    return {
+        **prior,
+        "gates": gates,
+        "performance_status": g6_status,
+        "certification_status": certification,
+        "measurement_count": int(len(performance)),
+        "full_cohort_status": full_cohort_status,
+        "commit_hash": commit_hash,
+        "config_sha256": config_sha256,
+        "limitations": limitations,
+        "primary_10000": {
+            "individual_end_to_end_seconds": list(seconds),
+            "median_end_to_end_seconds": median_seconds,
+            "minimum_end_to_end_seconds": min(seconds),
+            "maximum_end_to_end_seconds": max(seconds),
+            "median_absolute_deviation_seconds": mad_seconds,
+            "peak_working_set_bytes": peak_working_set,
+            "projected_sequential_30_seed_seconds": 30.0 * median_seconds,
+            "projection_evidence_type": "PROJECTED",
+        },
+    }
+
+
+def render_phase4d_report(evidence: Phase4DReportEvidence) -> str:
+    primary = evidence.performance.loc[
+        (evidence.performance["status"] == BenchmarkStatus.COMPLETE.value)
+        & (evidence.performance["agent_count"].astype(int) == 10_000)
+    ]
+    seconds = tuple(primary["end_to_end_nanoseconds"].astype(float) / 1e9)
+    median_seconds = float(statistics.median(seconds))
+    mad_seconds = float(statistics.median(abs(value - median_seconds) for value in seconds))
+    peak_ws = int(primary["peak_working_set_bytes"].astype(int).max())
+    full = evidence.full_cohort.iloc[0]
+    lines = [
+        "# Olist Phase 4D Engine Verification and Performance Certification",
+        "",
+        "## Purpose and boundary",
+        "",
+        "Engine verification is not independent behavioural validation. Performance and sanity runs are technical evidence, not scenario-result evidence.",
+        "No Phase 5 research scenario matrix was executed. Phase 5 population remains deferred.",
+        "",
+        "## Final certification",
+        "",
+        f"- Certification: **{evidence.certification_status}**",
+        f"- Performance status: **{evidence.performance_status}**",
+        f"- Protected hashes identical: **{evidence.protected_hashes_equal}**",
+        f"- Code commit: `{evidence.commit_hash}`",
+        f"- Verification config SHA-256: `{evidence.config_sha256}`",
+        "",
+        "## Certification gates",
+        "",
+        "| Gate | Status | Detail |",
+        "|---|---:|---|",
+    ]
+    lines.extend(f"| {item['gate']} | {item['status']} | {item['detail']} |" for item in evidence.gates)
+    lines.extend([
+        "",
+        "## Primary 10,000-agent performance evidence",
+        "",
+        f"- Median end-to-end runtime: {median_seconds:.3f} seconds",
+        f"- Minimum / maximum: {min(seconds):.3f} / {max(seconds):.3f} seconds",
+        f"- Median absolute deviation: {mad_seconds:.3f} seconds",
+        f"- Peak Windows process working set: {peak_ws} bytes",
+        f"- PROJECTED sequential 30-seed runtime: {30.0 * median_seconds:.3f} seconds; this is not an observed 30-seed batch.",
+        "",
+        "| Seed | End-to-end seconds | Peak working set bytes | Events/sec |",
+        "|---:|---:|---:|---:|",
+    ])
+    for _, row in primary.iterrows():
+        lines.append(
+            f"| {int(row['seed'])} | {float(row['end_to_end_nanoseconds']) / 1e9:.3f} | "
+            f"{int(row['peak_working_set_bytes'])} | {float(row['events_per_second']):.3f} |"
+        )
+    lines.extend([
+        "",
+        "## Full-cohort feasibility",
+        "",
+        f"- Status: **{full['status']}**",
+        f"- Diagnostic: {full['diagnostic']}",
+        "- No smaller cohort was silently substituted.",
+        "",
+        "## Trace cost and invariance",
+        "",
+        "| Trace level | Retained records | Retained bytes | Behavioural digest |",
+        "|---|---:|---:|---|",
+    ])
+    for _, row in evidence.trace_cost.iterrows():
+        lines.append(
+            f"| {row['trace_level']} | {int(row['retained_trace_records'])} | "
+            f"{int(row['retained_trace_bytes'])} | `{row['behavioural_digest']}` |"
+        )
+    lines.extend([
+        "",
+        "## Integrity, limitations, and deferred decisions",
+        "",
+        *(f"- {item}" for item in evidence.limitations),
+        "- The final experiment population, research seed count, scenario matrix, nonzero price sensitivity, delivery shifts, uncertainty combinations, and production trace policy remain deferred to Phase 5.",
+        "- No alpha calibration, behavioural refit, opportunity-regime ranking, or production nonzero price sensitivity was introduced.",
+        "",
+        "## Thesis traceability",
+        "",
+        "The methods evidence covers independent microtrace oracles, reconciliation, replay/RNG/CRN checks, cross-phase parity, protected integrity, and the benchmark protocol. Results evidence comprises the gate table and measured runtime/memory records. Discussion should retain the performance limitation without converting technical runs into behavioural conclusions.",
+        "",
+    ])
+    return "\n".join(lines)
+
+
+def run_report_campaign(root: Path, config: Phase4DVerificationConfig) -> Phase4DReportEvidence:
+    validate_campaign_outputs(config, root)
+    hashes = verify_protected_inputs(config, root)
+    required = ("performance", "memory", "trace_cost", "full_cohort", "certification")
+    for name in required:
+        if not _output(config, root, name).is_file():
+            raise VerificationCampaignError(f"required Phase 4D evidence missing: {name}")
+    performance = pd.read_csv(_output(config, root, "performance"))
+    trace_cost = pd.read_csv(_output(config, root, "trace_cost"))
+    full_cohort = pd.read_csv(_output(config, root, "full_cohort"))
+    prior = json.loads(_output(config, root, "certification").read_text(encoding="utf-8"))
+    commit_hash = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=root, check=True,
+        capture_output=True, text=True,
+    ).stdout.strip()
+    config_sha256 = sha256((root / "configs/simulation_verification.yaml").read_bytes()).hexdigest()
+    payload = build_final_certification_payload(
+        prior=prior, performance=performance,
+        full_cohort_status=str(full_cohort.iloc[0]["status"]),
+        commit_hash=commit_hash, config_sha256=config_sha256,
+        runtime_target_seconds=config.performance_target.runtime_seconds,
+        memory_target_bytes=config.performance_target.peak_working_set_bytes,
+    )
+    payload["protected_before"] = hashes; payload["protected_after"] = verify_protected_inputs(config, root)
+    atomic_write_text(_output(config, root, "certification"), json.dumps(payload, indent=2, sort_keys=True) + "\n")
+    evidence = Phase4DReportEvidence(
+        certification_status=str(payload["certification_status"]),
+        performance_status=str(payload["performance_status"]),
+        gates=tuple(payload["gates"]), performance=performance, trace_cost=trace_cost,
+        full_cohort=full_cohort,
+        protected_hashes_equal=payload["protected_before"] == payload["protected_after"],
+        limitations=tuple(payload["limitations"]), commit_hash=commit_hash,
+        config_sha256=config_sha256,
+    )
+    atomic_write_text(_output(config, root, "report"), render_phase4d_report(evidence))
+    if hashes != verify_protected_inputs(config, root):
+        raise VerificationCampaignError("protected hashes changed during report rendering")
+    return evidence
+
+
 def _execute_isolated_request(root: Path, config: Phase4DVerificationConfig,
                               request: BenchmarkRequest) -> BenchmarkMeasurement:
     output_dir = _output(config, root, "performance").parent
@@ -436,7 +688,7 @@ def _resolve(root, configured):
 
 def build_parser():
     parser=argparse.ArgumentParser(); sub=parser.add_subparsers(dest="command",required=True)
-    for name in ("certify","benchmark","full-cohort","report"):
+    for name in ("certify","benchmark","full-cohort","trace-cost","report"):
         item=sub.add_parser(name); item.add_argument("--repository-root",type=Path,default=Path.cwd()); item.add_argument("--config",type=Path,required=True)
         if name=="benchmark": item.add_argument("--maximum-size",type=int,default=25000)
     return parser
@@ -448,7 +700,8 @@ def main(argv: Sequence[str]|None=None)->int:
     if args.command=="certify": run_correctness_campaign(root,config)
     elif args.command=="benchmark": run_scaling_campaign(root,config,args.maximum_size)
     elif args.command=="full-cohort": run_full_cohort_campaign(root,config)
-    elif args.command=="report": raise VerificationCampaignError("report rendering is implemented in Task 12")
+    elif args.command=="trace-cost": run_trace_cost_campaign(root,config)
+    elif args.command=="report": run_report_campaign(root,config)
     return 0
 
 

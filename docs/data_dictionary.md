@@ -220,3 +220,20 @@ These generated, Git-ignored outputs describe one explicitly requested smoke run
 | `opportunity_to_purchase_conversion_rate` | run and week level | Successful simulated repeats divided by realised eligible opportunities; undefined when the opportunity denominator is zero. |
 | `purchases_per_customer` | run level | Successful repeat event count divided by initialized customers; an event intensity, not retention. |
 | `pending_delivery_count_at_end` | run level | In-horizon simulated purchases whose delivery event lies at or beyond the half-open endpoint. |
+
+## Phase 4D verification outputs
+
+These generated, Git-ignored artifacts are technical certification evidence. They are not behavioural scenario results and do not select an opportunity regime or Phase 5 population.
+
+| Artifact | Key fields | Definition |
+| --- | --- | --- |
+| `outputs/verification/phase4d_microtrace_results.csv` | `case_id`, `passed`, expected/actual event order, mismatches | Ten independently specified, manually solvable semantic oracles. |
+| `outputs/verification/phase4d_invariant_audit.csv` | invariant name, availability, pass state, expected relation, observed values, diagnostic | Exact conservation, linkage, opportunity-stream, weekly/run-total, and pending-delivery reconciliation evidence. |
+| `outputs/verification/phase4d_replay_audit.csv` | byte/numerical/semantic equality, left/right digest, mismatches | Deterministic replay evidence; behavioural digests exclude legitimately variable metadata. |
+| `outputs/verification/phase4d_stress_results.csv` | case ID, expected failure, observed exception, diagnostics | Failure-injection, horizon-edge, and bounded load-stress evidence. |
+| `outputs/verification/phase4d_performance.csv` | request/cohort/seed, engine and end-to-end time, Windows peak working set, `tracemalloc` peak, event/accounting totals, throughput, provenance | Individual benchmark measurements. End-to-end wall time is primary; engine-only time remains diagnostic. |
+| `outputs/verification/phase4d_memory.csv` | request/cohort/seed, Windows process peak, `tracemalloc` peak | Whole-process and Python-managed memory evidence reported separately. |
+| `outputs/verification/phase4d_trace_cost.csv` | trace level, runtime, memory, retained records/bytes, behavioural digest | Bounded trace-overhead and trace-invariance evidence. |
+| `outputs/verification/phase4d_full_cohort.csv` | status, approved cohort/seed/regime, measurements or safety diagnostic | One approved full-cohort feasibility status; `SKIPPED_FOR_SAFETY` records a pre-run ceiling decision without downsampling. |
+| `outputs/verification/phase4d_certification.json` | Gates 1–6, overall/performance status, protected hashes, code/config identity, 10k summary, limitations | Machine-readable final certification. Performance cannot override a correctness failure and cannot alone turn green correctness gates into `FAIL`. |
+| `outputs/reports/olist_phase4d_engine_verification.md` | gate evidence, benchmark summaries, trace/full-cohort evidence, limitations, deferred decisions | Human-readable certification report. Projected 30-seed cost is explicitly not an observed batch. |

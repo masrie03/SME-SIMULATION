@@ -53,11 +53,11 @@ def test_repetition_summary_retains_runs_and_labels_30_seed_cost_projected() -> 
 
     rows = tuple(_measurement(request_id=f"r{i}", seconds=value) for i, value in enumerate((1, 2, 3, 4, 8)))
     summary = summarize_repetitions(rows)
-    assert summary.median_seconds == 3.0
-    assert summary.minimum_seconds == 1.0
-    assert summary.maximum_seconds == 8.0
+    assert summary.median_seconds == pytest.approx(3.0000003)
+    assert summary.minimum_seconds == pytest.approx(1.0000003)
+    assert summary.maximum_seconds == pytest.approx(8.0000003)
     assert summary.median_absolute_deviation_seconds == 1.0
-    assert summary.projected_sequential_30_seed_seconds == 90.0
+    assert summary.projected_sequential_30_seed_seconds == pytest.approx(90.000009)
     assert summary.projection_evidence_type == "PROJECTED"
     assert summary.individual_request_ids == ("r0", "r1", "r2", "r3", "r4")
 

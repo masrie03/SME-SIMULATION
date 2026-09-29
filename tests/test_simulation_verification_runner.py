@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 
@@ -102,4 +103,103 @@ def test_output_aliasing_is_rejected_before_campaign_write(tmp_path: Path) -> No
     )
     with pytest.raises(VerificationCampaignError, match="aliases protected"):
         validate_campaign_outputs(bad, Path.cwd())
+
+
+def test_final_report_distinguishes_certification_from_phase5_research() -> None:
+    from sme_sim.simulation.verification_runner import (
+        Phase4DReportEvidence,
+        render_phase4d_report,
+    )
+
+    performance = pd.DataFrame([
+        {
+            "request_id": f"measured-10000-{seed}",
+            "status": "COMPLETE",
+            "agent_count": 10000,
+            "seed": seed,
+            "end_to_end_nanoseconds": int(seconds * 1e9),
+            "engine_nanoseconds": int((seconds - 1) * 1e9),
+            "peak_working_set_bytes": 200_000_000,
+            "tracemalloc_peak_bytes": 34_000_000,
+            "processed_events": 120_000,
+            "opportunities": 119_000,
+            "purchases": 1_100,
+            "realized_deliveries": 1_000,
+            "pending_deliveries": 100,
+            "maximum_queue_size": 10_100,
+            "events_per_second": 450.0,
+            "trace_mode": "NONE",
+        }
+        for seed, seconds in zip(range(44001, 44006), (270, 275, 280, 285, 290))
+    ])
+    evidence = Phase4DReportEvidence(
+        certification_status="PASS_WITH_PERFORMANCE_LIMITATION",
+        performance_status="FULL_COHORT_LIMITATION",
+        gates=tuple(
+            {"gate": f"G{number}", "status": "PASS", "detail": "synthetic"}
+            for number in range(1, 6)
+        ),
+        performance=performance,
+        trace_cost=pd.DataFrame([
+            {"trace_level": "NONE", "behavioural_digest": "a", "retained_trace_records": 0, "retained_trace_bytes": 0},
+            {"trace_level": "FULL", "behavioural_digest": "a", "retained_trace_records": 10, "retained_trace_bytes": 1000},
+        ]),
+        full_cohort=pd.DataFrame([{
+            "status": "SKIPPED_FOR_SAFETY",
+            "diagnostic": "projected wall-clock exceeds 900s ceiling",
+        }]),
+        protected_hashes_equal=True,
+        limitations=("full cohort skipped for safety",),
+        commit_hash="a" * 40,
+        config_sha256="b" * 64,
+    )
+
+    report = render_phase4d_report(evidence)
+
+    assert "PASS_WITH_PERFORMANCE_LIMITATION" in report
+    assert "Average" not in report
+    assert "PROJECTED sequential 30-seed runtime" in report
+    assert "not an observed 30-seed batch" in report
+    assert "Engine verification is not independent behavioural validation" in report
+    assert "No Phase 5 research scenario matrix was executed" in report
+    assert "Phase 5 population remains deferred" in report
+    assert "preferred opportunity regime" not in report.lower()
+
+
+def test_final_certification_payload_includes_g6_and_preserves_scaling_count() -> None:
+    from sme_sim.simulation.verification_runner import build_final_certification_payload
+
+    prior = {
+        "gates": [
+            {"gate": f"G{number}", "status": "PASS", "detail": "ok"}
+            for number in range(1, 6)
+        ],
+        "protected_before": {"a": "x"},
+        "protected_after": {"a": "x"},
+        "limitations": ["full cohort skipped"],
+    }
+    performance = pd.DataFrame([
+        {
+            "status": "COMPLETE",
+            "agent_count": 10000,
+            "end_to_end_nanoseconds": int(seconds * 1e9),
+            "peak_working_set_bytes": 200_000_000,
+        }
+        for seconds in (270, 275, 280, 285, 290)
+    ])
+    payload = build_final_certification_payload(
+        prior=prior,
+        performance=performance,
+        full_cohort_status="SKIPPED_FOR_SAFETY",
+        commit_hash="a" * 40,
+        config_sha256="b" * 64,
+        runtime_target_seconds=60.0,
+        memory_target_bytes=2 * 1024**3,
+    )
+
+    assert len(payload["gates"]) == 6
+    assert payload["gates"][-1]["gate"] == "G6_PERFORMANCE_STATUS"
+    assert payload["measurement_count"] == 5
+    assert payload["primary_10000"]["projection_evidence_type"] == "PROJECTED"
+    assert payload["primary_10000"]["projected_sequential_30_seed_seconds"] == 8400.0
 

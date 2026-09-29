@@ -10,9 +10,13 @@ The project is **not a Malaysian sales prediction system**. A later phase will u
 
 ## Current status
 
+**Phase 4D — research-grade engine verification and performance certification implemented.** Independent microtrace oracles, reconciliation, replay/RNG/CRN checks, cross-phase scheduling parity, failure injection, and protected-hash checks pass. The approved 10,000-agent single-seed runtime target is not met, and the 52,230-agent run is skipped under the approved pre-run safety rule because measured 25,000-agent evidence projects beyond the 15-minute ceiling. The resulting certification is `PASS_WITH_PERFORMANCE_LIMITATION`: correctness gates pass while the performance limitation remains explicit.
+
+Phase 4D technical benchmarks are not behavioural validation or Phase 5 scenario results. They do not select a preferred opportunity regime, a Phase 5 population, a nonzero price sensitivity, or a research seed registry.
+
 **Phase 4C — deterministic event-loop simulation engine implemented.** The engine uses one global deterministic min-heap, continuous day-valued event time over the half-open interval `[0, 364)`, delivery-before-opportunity ordering at identical timestamps, one live opportunity stream per customer, keyed random-number domains, and exactly 52 post-run weekly reporting bins. The primary API prepares one protected, explicitly selected opportunity regime and executes it without refitting, recalibrating, ranking regimes, or reading historical outcome labels.
 
-Phase 4C remains a smoke-verified engine implementation, not a research scenario experiment. Price sensitivity is still the approved zero-effect scenario-controlled reference; ordinary price/delivery sweeps retain their regime-specific alpha; and Phase 4D stress verification and Phase 5 experiments remain deferred.
+Phase 4C remains the frozen production implementation, not a research scenario experiment. Price sensitivity is still the approved zero-effect scenario-controlled reference; ordinary price/delivery sweeps retain their regime-specific alpha; and Phase 5 experiments remain deferred.
 
 **Phase 4B — simulation calibration bridge implemented.** The approved full 52,230-customer `T0` cohort is initialized without backtracking over unresolved purchases; a delivery-only ordinary-MLE proxy is fitted with customer-clustered inference; and a separate conditional alpha is calibrated and independently verified for each of four researcher-approved opportunity assumptions. The fitted delivery-regression intercept is explicitly `NON_SIMULATOR_BASELINE` and never supplies alpha.
 

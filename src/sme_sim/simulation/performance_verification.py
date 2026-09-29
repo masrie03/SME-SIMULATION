@@ -121,7 +121,9 @@ class ProcessLike(Protocol):
 def summarize_repetitions(rows: tuple[BenchmarkMeasurement, ...]) -> BenchmarkSummary:
     if not rows or any(row.status is not BenchmarkStatus.COMPLETE for row in rows):
         raise PerformanceVerificationError("all repetition rows must be complete")
-    seconds = [row.engine_nanoseconds / 1e9 for row in rows]
+    # The frozen Phase 4D target is end-to-end single-seed wall time. Engine-only
+    # time remains a separately reported diagnostic and must not replace it.
+    seconds = [row.end_to_end_nanoseconds / 1e9 for row in rows]
     median = float(statistics.median(seconds))
     deviations = [abs(value - median) for value in seconds]
     return BenchmarkSummary(
