@@ -1,0 +1,95 @@
+schema_version: 1
+
+benchmark:
+  namespace: phase4d-benchmark-v1
+  identity_separator_hex: "00"
+  seeds: [44001, 44002, 44003, 44004, 44005]
+  sizes: [256, 1000, 5000, 10000, 25000, 52230]
+  primary_size: 10000
+  small_instrument_warmups: 1
+  primary_warmups: 1
+  primary_measured_repetitions: 5
+  size_25000_repetitions: 3
+  full_cohort_repetitions: 1
+
+performance_target:
+  agents: 10000
+  reporting_periods: 52
+  seeds_per_run: 1
+  runtime_seconds: 60.0
+  peak_working_set_bytes: 2147483648
+  projected_sequential_seed_count: 30
+
+full_cohort:
+  agents: 52230
+  seed: 44005
+  opportunity_registry_id: shifted_c7_m30
+  wall_clock_ceiling_seconds: 900.0
+  working_set_ceiling_bytes: 4294967296
+  trace_level: NONE
+
+trace:
+  performance_level: NONE
+  certification_level: SUMMARY
+  full_level: FULL
+  maximum_full_agents: 256
+  maximum_full_events: 50000
+
+reference_conditions:
+  theta_price: 0.0
+  price_adjustment: 0.0
+  delivery_sensitivity_provenance: central_refit
+  delivery_shift_days: 0.0
+  horizon_days: 364
+
+certification_gates:
+  - G1_MANUAL_SEMANTIC_CORRECTNESS
+  - G2_INVARIANTS_RECONCILIATION
+  - G3_DETERMINISTIC_REPRODUCIBILITY
+  - G4_CROSS_PHASE_PARITY
+  - G5_INTEGRITY
+  - G6_PERFORMANCE_STATUS
+
+protected_inputs:
+  initialization:
+    path: data/processed/olist_simulation_initialization.csv
+    sha256: eecd96b9814d9610083ae6055fe9ebcc90b80d3c7f246e71f87ad67f8a18a62f
+  delivery_reference:
+    path: data/processed/olist_delivery_pair_reference.csv
+    sha256: 7fd718d63fc8990e55d3c094d39ee22b11cfad0ac39bc492d722fe3ade2dbae9
+  baseline_calibration:
+    path: outputs/calibration/phase4b_baseline_calibration.csv
+    sha256: 8a249e12ac64299b025f01655795e50873104bc23c681e5519904fbedb4388d1
+  delivery_refit:
+    path: outputs/calibration/phase4b_delivery_refit.csv
+    sha256: 7f412f90e668b675faf4bc229620eee55f9fee03952cddba2c6bc37eecad1a4e
+  delivery_uncertainty:
+    path: outputs/calibration/phase4b_delivery_uncertainty.csv
+    sha256: 0aff0433cc253dc472dc9d6ac559953144879d9510d3ee7b31a1ed6dedc705a9
+  handoff_manifest:
+    path: outputs/calibration/phase4b_handoff_manifest.json
+    sha256: c2f56ecb3d8a4798b20f0c39dd2587fb5fc64dc7216651cc79a36db7018da1d0
+  phase4a_semantics:
+    path: configs/simulation_semantics.yaml
+    sha256: 6bee3a07304f3544a85f4cfd554609839d50f42e8962197e924376693cb86615
+  phase4b_config:
+    path: configs/simulation_calibration.yaml
+    sha256: 9a43a7dd94791b5b9d30100a49bc1ec9094a00aa57686faf03f15400fd27341d
+  phase3d_policy:
+    path: configs/behavioural_parameter_policy.yaml
+    sha256: e4243d1970a3af6c435f17677f4ba554444315fd7b605c81ca6166c28b4d6bdf
+  phase4c_engine_config:
+    path: configs/simulation_engine.yaml
+    sha256: eba98a27ab1c557c3b3f198425eea9d01710db90d20b5403bdb06084c1afb566
+
+outputs:
+  microtrace_results: outputs/verification/phase4d_microtrace_results.csv
+  invariant_audit: outputs/verification/phase4d_invariant_audit.csv
+  replay_audit: outputs/verification/phase4d_replay_audit.csv
+  stress_results: outputs/verification/phase4d_stress_results.csv
+  performance: outputs/verification/phase4d_performance.csv
+  memory: outputs/verification/phase4d_memory.csv
+  trace_cost: outputs/verification/phase4d_trace_cost.csv
+  full_cohort: outputs/verification/phase4d_full_cohort.csv
+  certification: outputs/verification/phase4d_certification.json
+  report: outputs/reports/olist_phase4d_engine_verification.md

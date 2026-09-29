@@ -175,6 +175,20 @@ from sme_sim.simulation.engine import (
     prepare_simulation_run,
     run_simulation,
 )
+from sme_sim.simulation.verification_config import (
+    BenchmarkProtocol,
+    CertificationGate,
+    CertificationStatus,
+    FullCohortProtocol,
+    PerformanceStatus,
+    PerformanceTarget,
+    Phase4DVerificationConfig,
+    Phase4DVerificationConfigError,
+    TracePolicy,
+    load_phase4d_verification_config,
+    phase4d_protected_paths,
+    validate_trace_request,
+)
 
 __all__ = [
     "BaselinePolicyClass",
@@ -316,4 +330,16 @@ __all__ = [
     "PreparedSimulationRun",
     "prepare_simulation_run",
     "run_simulation",
+    "BenchmarkProtocol",
+    "CertificationGate",
+    "CertificationStatus",
+    "FullCohortProtocol",
+    "PerformanceStatus",
+    "PerformanceTarget",
+    "Phase4DVerificationConfig",
+    "Phase4DVerificationConfigError",
+    "TracePolicy",
+    "load_phase4d_verification_config",
+    "phase4d_protected_paths",
+    "validate_trace_request",
 ]
