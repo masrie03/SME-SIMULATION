@@ -80,6 +80,32 @@ def require_correctness_gates(gates: tuple[CertificationGateRecord, ...]) -> Non
         raise VerificationCampaignError("G1-G5 must all pass before performance benchmarking")
 
 
+def assess_full_cohort_safety(
+    *,
+    source_agent_count: int,
+    source_median_seconds: float,
+    source_peak_working_set_bytes: int,
+    config: Phase4DVerificationConfig,
+) -> tuple[bool, str]:
+    """Project the next cohort conservatively from the largest measured cohort."""
+    if source_agent_count <= 0:
+        raise VerificationCampaignError("safety projection source agent count must be positive")
+    scale = config.full_cohort.agents / source_agent_count
+    projected_seconds = source_median_seconds * scale
+    projected_working_set = source_peak_working_set_bytes * scale
+    safe = (
+        projected_seconds <= config.full_cohort.wall_clock_ceiling_seconds
+        and projected_working_set <= config.full_cohort.working_set_ceiling_bytes
+    )
+    diagnostic = (
+        f"empirical projection from {source_agent_count} agents to "
+        f"{config.full_cohort.agents}: projected wall-clock {projected_seconds:.3f}s "
+        f"against 900s ceiling; projected working set {projected_working_set:.0f} bytes "
+        f"against {config.full_cohort.working_set_ceiling_bytes} byte ceiling"
+    )
+    return safe, diagnostic
+
+
 def verify_protected_inputs(config: Phase4DVerificationConfig, root: Path) -> dict[str, str]:
     observed: dict[str, str] = {}
     for name, spec in config.protected_inputs.items():
@@ -243,6 +269,40 @@ def run_full_cohort_campaign(root: Path, config: Phase4DVerificationConfig) -> P
     frame = pd.read_csv(_resolve(root, config.protected_inputs["initialization"].path))
     if len(frame) != config.full_cohort.agents:
         raise VerificationCampaignError("full cohort count differs from approved 52,230")
+    performance_path = _output(config, root, "performance")
+    if not performance_path.is_file():
+        raise VerificationCampaignError("scaling evidence is required before full-cohort safety assessment")
+    performance_frame = pd.read_csv(performance_path)
+    completed = performance_frame.loc[performance_frame["status"] == BenchmarkStatus.COMPLETE.value].copy()
+    if completed.empty:
+        raise VerificationCampaignError("no completed scaling evidence for full-cohort safety assessment")
+    source_agent_count = int(completed["agent_count"].max())
+    source = completed.loc[completed["agent_count"] == source_agent_count]
+    source_seconds = source["end_to_end_nanoseconds"].astype(float) / 1e9
+    safe, safety_diagnostic = assess_full_cohort_safety(
+        source_agent_count=source_agent_count,
+        source_median_seconds=float(source_seconds.median()),
+        source_peak_working_set_bytes=int(source["peak_working_set_bytes"].astype(int).max()),
+        config=config,
+    )
+    if not safe:
+        measurement = _skipped_measurement(
+            config.full_cohort.agents, config.full_cohort.seed, safety_diagnostic
+        )
+        atomic_write_dataframe_csv(
+            _output(config, root, "full_cohort"),
+            pd.DataFrame([_measurement_row(measurement)]),
+        )
+        after = verify_protected_inputs(config, root)
+        if before != after:
+            raise VerificationCampaignError("protected hashes changed during full-cohort safety assessment")
+        performance = PerformanceStatus.FULL_COHORT_LIMITATION
+        result = Phase4DCampaignResult(
+            gates, performance, decide_certification(gates, performance), (measurement,),
+            tuple(sorted(before.items())), tuple(sorted(after.items())), (safety_diagnostic,),
+        )
+        _write_certification(config, root, result, preserve_measurements=True)
+        return result
     subset = build_nested_benchmark_subsets(
         frame, (config.full_cohort.agents,), config.benchmark.namespace
     )[0]

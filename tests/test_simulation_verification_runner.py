@@ -36,6 +36,24 @@ def test_benchmark_refuses_to_start_until_gates_one_through_five_pass() -> None:
         require_correctness_gates(_gates(False))
 
 
+def test_full_cohort_safety_projection_skips_when_runtime_ceiling_is_exceeded() -> None:
+    from sme_sim.simulation.verification_config import load_phase4d_verification_config
+    from sme_sim.simulation.verification_runner import assess_full_cohort_safety
+
+    config = load_phase4d_verification_config("configs/simulation_verification.yaml")
+    safe, diagnostic = assess_full_cohort_safety(
+        source_agent_count=25_000,
+        source_median_seconds=702.45,
+        source_peak_working_set_bytes=244_232_192,
+        config=config,
+    )
+
+    assert safe is False
+    assert "projected" in diagnostic.lower()
+    assert "900" in diagnostic
+    assert "52230" in diagnostic
+
+
 def test_gate_schema_has_no_selection_or_phase5_population_fields() -> None:
     from dataclasses import fields
 
