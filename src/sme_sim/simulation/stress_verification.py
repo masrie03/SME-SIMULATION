@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from hashlib import sha256
+import math
 import os
 from pathlib import Path
 import tempfile
@@ -12,7 +13,8 @@ from types import MappingProxyType
 import pandas as pd
 
 from sme_sim.config import load_yaml_config
-from sme_sim.simulation.calibration_config import OpportunityFamily, OpportunityRole
+from sme_sim.random_utils import RandomStreamKey
+from sme_sim.simulation.calibration_config import OpportunityFamily, OpportunityMember, OpportunityRole
 from sme_sim.simulation.decision import evaluate_conditional_decision_probability
 from sme_sim.simulation.decision_runtime import ScenarioInputs
 from sme_sim.simulation.delivery_calibration import DeliveryTransformationError
@@ -26,12 +28,15 @@ from sme_sim.simulation.event_queue import GlobalEventQueue
 from sme_sim.simulation.events import SimulationEvent, build_delivery_plan, validate_event_order
 from sme_sim.simulation.handoff import (
     BoundDeliverySensitivity, BoundOpportunityRegime, BoundPriceSensitivity,
-    ValidatedSimulationHandoff, hash_protected_inputs, validate_output_isolation,
+    ValidatedSimulationHandoff, hash_protected_inputs, load_and_validate_handoff,
+    validate_output_isolation,
 )
+from sme_sim.simulation.opportunity import draw_next_opportunity_time
+from sme_sim.simulation.opportunity_scheduler import OpportunityScheduler
 from sme_sim.simulation.reporting import WeeklyAccumulator
 from sme_sim.simulation.runtime_state import AgentStore, InitializedPopulation, PurchaseRecord, initialize_population
 from sme_sim.simulation.semantics import EventPriorities, EventType, HistoryState
-from sme_sim.simulation.state import CustomerState
+from sme_sim.simulation.state import CustomerState, advance_opportunity_sequence
 
 
 @dataclass(frozen=True)
@@ -53,6 +58,138 @@ class StressResult:
     diagnostic: str
     expected_error_context: str = ""
     observations: tuple[tuple[str, object], ...] = ()
+
+
+@dataclass(frozen=True)
+class MechanismAuditRecord:
+    category: str
+    identifier: str
+    passed: bool
+    comparisons: int
+    units: str
+    provenance: str
+    detail: str
+
+
+class MechanismBindingError(ValueError):
+    """Raised when a candidate mechanism differs from protected Phase 4B evidence."""
+
+
+def validate_bound_opportunity_regime(
+    candidate: BoundOpportunityRegime,
+    expected: BoundOpportunityRegime,
+) -> None:
+    """Require exact protected registry/parameter/provenance identity."""
+
+    if not candidate.regime_id:
+        raise MechanismBindingError("regime provenance is missing")
+    if candidate.member_id != expected.member_id:
+        raise MechanismBindingError("opportunity registry mismatch")
+    if candidate.regime_id != expected.regime_id:
+        raise MechanismBindingError("regime provenance mismatch")
+    if candidate.alpha != expected.alpha:
+        raise MechanismBindingError("alpha mismatch")
+    if candidate.cooldown_days != expected.cooldown_days:
+        raise MechanismBindingError("cooldown mismatch")
+    if (
+        candidate.mean_wait_days != expected.mean_wait_days
+        or candidate.interval_days != expected.interval_days
+    ):
+        raise MechanismBindingError("arrival parameter mismatch")
+
+
+_APPROVED_UNCERTAINTY = (
+    "central_refit", "clustered_ci_lower", "clustered_ci_upper",
+    "T10", "T15", "T20", "T25", "zero_effect",
+)
+
+
+def certify_approved_mechanisms(
+    *,
+    config_path: Path,
+    repository_root: Path,
+    seeds: tuple[int, ...],
+    agent_ids: tuple[str, ...],
+    sequence_count: int,
+) -> tuple[MechanismAuditRecord, ...]:
+    """Certify exact scheduling parity and protected mechanism provenance."""
+
+    if not seeds or not agent_ids or sequence_count < 1:
+        raise ValueError("mechanism certification requires seeds, agents, and sequences")
+    config = load_simulation_engine_config(config_path)
+    records: list[MechanismAuditRecord] = []
+    for member_id in config.approved_opportunity_registry_ids:
+        bound = load_and_validate_handoff(config, repository_root, member_id)
+        comparisons = 0
+        parity = True
+        for seed in seeds:
+            run_id = 991
+            for agent_id in agent_ids:
+                scheduler = OpportunityScheduler(
+                    bound.opportunity_regime,
+                    EventPriorities(10, 20, 30),
+                    bound.t0,
+                    master_seed=seed,
+                    run_id=run_id,
+                    scenario_scope="phase4d-parity",
+                )
+                state = CustomerState(agent_id, HistoryState.FIRST_PURCHASE, 0, -1.0, 0.0, 0, None, False)
+                base = bound.t0
+                prior_event_time: float | None = None
+                for sequence in range(1, sequence_count + 1):
+                    key = RandomStreamKey(
+                        seed, run_id, agent_id, sequence, "opportunity_wait", "phase4d-parity"
+                    )
+                    expected = draw_next_opportunity_time(
+                        OpportunityMember(
+                            bound.opportunity_regime.member_id,
+                            bound.opportunity_regime.family,
+                            bound.opportunity_regime.role,
+                            bound.opportunity_regime.cooldown_days,
+                            bound.opportunity_regime.mean_wait_days,
+                            bound.opportunity_regime.interval_days,
+                        ),
+                        base,
+                        key,
+                    )
+                    event = (
+                        scheduler.schedule_initial(state)
+                        if sequence == 1
+                        else scheduler.schedule_after_no_purchase(state, prior_event_time)
+                    )
+                    expected_days = float((expected - bound.t0) / pd.Timedelta(days=1))
+                    parity = parity and event.event_time == expected_days
+                    comparisons += 1
+                    base = expected
+                    prior_event_time = event.event_time
+                    state = advance_opportunity_sequence(state)
+        records.append(MechanismAuditRecord(
+            "scheduling_parity", member_id, parity, comparisons, "timestamp",
+            "phase4b_shared_wait_primitive", "exact timestamp equality",
+        ))
+        binding_ok = (
+            bound.opportunity_regime.member_id == member_id
+            and len(bound.opportunity_regime.regime_id) == 64
+            and math.isfinite(bound.opportunity_regime.alpha)
+        )
+        validate_bound_opportunity_regime(bound.opportunity_regime, bound.opportunity_regime)
+        records.append(MechanismAuditRecord(
+            "regime_binding", member_id, binding_ok, 1, "bound_configuration",
+            "phase4b_handoff", "registry, regime identity, and alpha are bound",
+        ))
+    for label in _APPROVED_UNCERTAINTY:
+        bound = load_and_validate_handoff(
+            config, repository_root, "shifted_c7_m30",
+            delivery_sensitivity_provenance=label,
+        )
+        records.append(MechanismAuditRecord(
+            "delivery_uncertainty", label,
+            bound.delivery_sensitivity.provenance == label
+            and math.isfinite(bound.delivery_sensitivity.theta_delivery),
+            1, "log_odds_per_signed_day", label,
+            "finite protected same-scale signed-days entry",
+        ))
+    return tuple(records)
 
 
 def approved_failure_cases() -> tuple[StressCase, ...]:

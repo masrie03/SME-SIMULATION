@@ -215,11 +215,15 @@ from sme_sim.simulation.replay_verification import (
     run_fresh_process_replay,
 )
 from sme_sim.simulation.stress_verification import (
+    MechanismBindingError,
+    MechanismAuditRecord,
     StressCase,
     StressResult,
     approved_failure_cases,
     approved_load_cases,
     run_stress_case,
+    certify_approved_mechanisms,
+    validate_bound_opportunity_regime,
 )
 
 __all__ = [
@@ -399,4 +403,8 @@ __all__ = [
     "approved_failure_cases",
     "approved_load_cases",
     "run_stress_case",
+    "MechanismAuditRecord",
+    "certify_approved_mechanisms",
+    "MechanismBindingError",
+    "validate_bound_opportunity_regime",
 ]
