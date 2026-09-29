@@ -1,0 +1,94 @@
+from __future__ import annotations
+
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+import yaml
+
+
+CONFIG_PATH = Path("configs/phase5_experiment.yaml")
+
+
+def _raw() -> dict[str, object]:
+    return yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
+
+
+def test_repository_phase5a_config_loads_exact_frozen_contract() -> None:
+    from sme_sim.simulation.experiment_config import load_phase5_experiment_config
+
+    config = load_phase5_experiment_config(CONFIG_PATH)
+    assert config.phase == "PHASE_5A_DESIGN_ONLY"
+    assert config.execution_enabled is False
+    assert config.population.population_id == "phase5_research_population_v1"
+    assert config.population.source_expected_count == 52_230
+    assert config.population.size == 10_000
+    assert config.population.namespace == "phase5-research-population-v1"
+    assert config.population.stratify_by == ("history_state",)
+    assert config.population.identity_field == "customer_unique_id"
+    assert config.primary_opportunity_regime == "shifted_c7_m30"
+    assert config.opportunity_robustness_regimes == (
+        "shifted_c14_m60", "periodic_c7_i30", "periodic_c14_i60",
+    )
+    assert config.delivery_sensitivity_primary == "central_refit"
+    assert config.delivery_sensitivity_entries == (
+        "central_refit", "clustered_ci_lower", "clustered_ci_upper",
+        "T10", "T15", "T20", "T25", "zero_effect",
+    )
+    assert config.trace_level == "NONE"
+
+
+def test_price_registry_approves_only_zero_and_keeps_nonzero_values_unresolved() -> None:
+    from sme_sim.simulation.experiment_config import load_phase5_experiment_config
+
+    config = load_phase5_experiment_config(CONFIG_PATH)
+    assert tuple(config.price_sensitivity_registry) == (
+        "zero_reference", "low", "central", "high",
+    )
+    zero = config.price_sensitivity_registry["zero_reference"]
+    assert zero.status == "APPROVED"
+    assert zero.theta_price == 0.0
+    for name in ("low", "central", "high"):
+        entry = config.price_sensitivity_registry[name]
+        assert entry.status == "PENDING_PHASE_5B"
+        assert entry.theta_price is None
+
+
+@pytest.mark.parametrize(
+    ("mutation", "message"),
+    (
+        (lambda raw: raw.update({"execution_enabled": True}), "execution"),
+        (lambda raw: raw["population"].update({"size": 9999}), "population"),
+        (lambda raw: raw["population"].update({"stratify_by": ["future_repeat"]}), "stratification"),
+        (lambda raw: raw["price_sensitivity_registry"]["low"].update({"theta_price": -0.1}), "Phase 5B"),
+        (lambda raw: raw["trace"].update({"production_level": "FULL"}), "trace"),
+    ),
+)
+def test_frozen_or_later_phase_values_are_rejected(
+    tmp_path: Path, mutation, message: str,
+) -> None:
+    from sme_sim.simulation.experiment_config import (
+        Phase5ExperimentConfigError,
+        load_phase5_experiment_config,
+    )
+
+    raw = deepcopy(_raw())
+    mutation(raw)
+    path = tmp_path / "phase5.yaml"
+    path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    with pytest.raises(Phase5ExperimentConfigError, match=message):
+        load_phase5_experiment_config(path)
+
+
+def test_phase_boundaries_prohibit_all_experiment_execution() -> None:
+    from sme_sim.simulation.experiment_config import load_phase5_experiment_config
+
+    config = load_phase5_experiment_config(CONFIG_PATH)
+    assert config.phase_boundaries == {
+        "phase5b_price_selection": False,
+        "phase5c_seed_stability": False,
+        "phase5d_scenario_execution": False,
+        "simulation_execution": False,
+        "alpha_calibration": False,
+        "coefficient_refit": False,
+    }

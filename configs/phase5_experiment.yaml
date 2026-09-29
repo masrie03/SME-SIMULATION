@@ -1,0 +1,160 @@
+schema_version: 1
+phase: PHASE_5A_DESIGN_ONLY
+execution_enabled: false
+
+population:
+  population_id: phase5_research_population_v1
+  source_path: data/processed/olist_simulation_initialization.csv
+  source_expected_count: 52230
+  size: 10000
+  namespace: phase5-research-population-v1
+  identity_field: customer_unique_id
+  hash_algorithm: sha256
+  identity_separator_hex: "00"
+  stratify_by: [history_state]
+  strata: [first_purchase, returning]
+  allocation: largest_remainder_deterministic
+  representativeness_claim: prohibited
+
+opportunity:
+  primary_regime: shifted_c7_m30
+  robustness_regimes: [shifted_c14_m60, periodic_c7_i30, periodic_c14_i60]
+  alpha_source: protected_phase4b_handoff_exact_regime_binding
+  recalibration_permitted: false
+
+delivery_sensitivity:
+  primary: central_refit
+  entries:
+    - central_refit
+    - clustered_ci_lower
+    - clustered_ci_upper
+    - T10
+    - T15
+    - T20
+    - T25
+    - zero_effect
+  weights_permitted: false
+  ranking_permitted: false
+
+price_sensitivity_registry:
+  zero_reference:
+    status: APPROVED
+    theta_price: 0.0
+    provenance: phase3d_scenario_controlled_zero_reference
+  low:
+    status: PENDING_PHASE_5B
+    theta_price: null
+    provenance: unresolved
+  central:
+    status: PENDING_PHASE_5B
+    theta_price: null
+    provenance: unresolved
+  high:
+    status: PENDING_PHASE_5B
+    theta_price: null
+    provenance: unresolved
+
+scenario_levels:
+  price_changes: [-0.10, -0.05, 0.00, 0.05, 0.10]
+  price_transformation: log1p_proportional_change
+  delivery_shift_days: [-5, -2, 0, 2, 5]
+  delivery_interpretation: negative_improved_positive_worse
+  alpha_held_fixed: true
+  delivery_invalid_duration_policy: reject_resample_never_clamp
+
+primary_scenarios:
+  - {scenario_id: P-10_D0, price_change: -0.10, delivery_shift_days: 0, role: PRICE_MAIN_EFFECT}
+  - {scenario_id: P-5_D0, price_change: -0.05, delivery_shift_days: 0, role: PRICE_MAIN_EFFECT}
+  - {scenario_id: P0_D0, price_change: 0.00, delivery_shift_days: 0, role: SHARED_BASELINE}
+  - {scenario_id: P+5_D0, price_change: 0.05, delivery_shift_days: 0, role: PRICE_MAIN_EFFECT}
+  - {scenario_id: P+10_D0, price_change: 0.10, delivery_shift_days: 0, role: PRICE_MAIN_EFFECT}
+  - {scenario_id: P0_D-5, price_change: 0.00, delivery_shift_days: -5, role: DELIVERY_MAIN_EFFECT}
+  - {scenario_id: P0_D-2, price_change: 0.00, delivery_shift_days: -2, role: DELIVERY_MAIN_EFFECT}
+  - {scenario_id: P0_D+2, price_change: 0.00, delivery_shift_days: 2, role: DELIVERY_MAIN_EFFECT}
+  - {scenario_id: P0_D+5, price_change: 0.00, delivery_shift_days: 5, role: DELIVERY_MAIN_EFFECT}
+  - {scenario_id: P-10_D-5, price_change: -0.10, delivery_shift_days: -5, role: INTERACTION_CORNER}
+  - {scenario_id: P-10_D+5, price_change: -0.10, delivery_shift_days: 5, role: INTERACTION_CORNER}
+  - {scenario_id: P+10_D-5, price_change: 0.10, delivery_shift_days: -5, role: INTERACTION_CORNER}
+  - {scenario_id: P+10_D+5, price_change: 0.10, delivery_shift_days: 5, role: INTERACTION_CORNER}
+
+opportunity_robustness:
+  contexts:
+    - {context_id: BASELINE, price_change: 0.00, delivery_shift_days: 0}
+    - {context_id: FAVORABLE, price_change: -0.10, delivery_shift_days: -5}
+    - {context_id: ADVERSE, price_change: 0.10, delivery_shift_days: 5}
+  include_primary_regime: true
+  expected_cells: 12
+
+delivery_uncertainty:
+  price_change: 0.00
+  delivery_shift_days: [-5, 0, 5]
+  expected_cells: 24
+
+price_uncertainty:
+  locked: true
+  unlock_phase: PHASE_5B
+  sensitivity_levels: [low, central, high]
+  price_changes: [-0.10, 0.00, 0.10]
+  delivery_shift_days: 0
+  expected_future_cells: 9
+
+seeds:
+  candidate_registry: [51001, 51002, 51003, 51004, 51005, 51006, 51007, 51008, 51009, 51010, 51011, 51012, 51013, 51014, 51015, 51016, 51017, 51018, 51019, 51020, 51021, 51022, 51023, 51024, 51025, 51026, 51027, 51028, 51029, 51030, 51031, 51032, 51033, 51034, 51035, 51036, 51037, 51038, 51039, 51040]
+  stability_checkpoints: [5, 10, 20, 30, 40]
+  minimum_final_count: 30
+  final_count: null
+  final_decision_phase: PHASE_5C
+  common_random_numbers: true
+  scenario_seed_assignment: same_seed_across_scenarios
+
+outcomes:
+  primary:
+    name: retention_rate_52w
+    definition: initial_customers_with_at_least_one_qualifying_simulated_repeat_divided_by_initial_customers
+    horizon_weeks: 52
+  secondary:
+    - total_repeat_purchases
+    - purchases_per_customer
+    - opportunity_to_purchase_conversion_rate
+    - mean_repeat_purchases_among_retained_customers
+    - weekly_repeat_purchase_count
+    - weekly_cumulative_retained_customers
+    - opportunity_count_per_customer
+    - delivery_experience_summaries
+  paired_differences:
+    - delta_retention
+    - delta_purchases_per_customer
+    - delta_conversion
+  scenario_summary_statistics: [mean, median, standard_deviation, minimum, maximum, percentile_2_5, percentile_97_5]
+  paired_summary_statistics: [mean_paired_difference, median_paired_difference, percentile_2_5, percentile_97_5]
+  classical_p_values_primary: false
+
+evidence_tiers:
+  tier_1_primary: primary_13_scenarios
+  tier_2_opportunity_robustness: targeted_3_contexts_x_4_regimes
+  tier_3_parameter_uncertainty: targeted_delivery_and_locked_future_price
+  cartesian_product_permitted: false
+
+trace:
+  production_level: NONE
+
+phase_boundaries:
+  phase5b_price_selection: false
+  phase5c_seed_stability: false
+  phase5d_scenario_execution: false
+  simulation_execution: false
+  alpha_calibration: false
+  coefficient_refit: false
+
+protected_inputs:
+  initialization: {path: data/processed/olist_simulation_initialization.csv, sha256: eecd96b9814d9610083ae6055fe9ebcc90b80d3c7f246e71f87ad67f8a18a62f}
+  handoff_manifest: {path: outputs/calibration/phase4b_handoff_manifest.json, sha256: c2f56ecb3d8a4798b20f0c39dd2587fb5fc64dc7216651cc79a36db7018da1d0}
+  phase4b_config: {path: configs/simulation_calibration.yaml, sha256: 9a43a7dd94791b5b9d30100a49bc1ec9094a00aa57686faf03f15400fd27341d}
+  phase4c_engine_config: {path: configs/simulation_engine.yaml, sha256: eba98a27ab1c557c3b3f198425eea9d01710db90d20b5403bdb06084c1afb566}
+  phase4d_config: {path: configs/simulation_verification.yaml, sha256: 2a54b18788f99df4dd054b24d8223b837bf0a0b1083b61f150b7369d99817673}
+  phase4d_certification: {path: outputs/verification/phase4d_certification.json, sha256: f55647ec2f531200a3e78bfbb8c23c04ad9b7ffaf1a2c1c16664971fc520400c}
+
+outputs:
+  population: data/processed/phase5_research_population.csv
+  population_audit: outputs/experiments/phase5_population_audit.csv
+  report: outputs/reports/phase5a_experiment_design.md
