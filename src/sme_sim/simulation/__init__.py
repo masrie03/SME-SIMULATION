@@ -190,6 +190,15 @@ from sme_sim.simulation.verification_config import (
     validate_trace_request,
 )
 from sme_sim.simulation.atomic_io import atomic_write_dataframe_csv, atomic_write_text
+from sme_sim.simulation.microtrace_verification import (
+    MicrotraceCase,
+    MicrotraceCertification,
+    MicrotraceOracle,
+    MicrotraceResult,
+    approved_microtrace_catalog,
+    certify_microtrace_catalog,
+    execute_microtrace,
+)
 
 __all__ = [
     "BaselinePolicyClass",
@@ -345,4 +354,11 @@ __all__ = [
     "validate_trace_request",
     "atomic_write_dataframe_csv",
     "atomic_write_text",
+    "MicrotraceCase",
+    "MicrotraceCertification",
+    "MicrotraceOracle",
+    "MicrotraceResult",
+    "approved_microtrace_catalog",
+    "certify_microtrace_catalog",
+    "execute_microtrace",
 ]
