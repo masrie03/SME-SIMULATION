@@ -255,7 +255,13 @@ The audit reports the first permitted divergence point. It must not demand ident
 
 NONE, SUMMARY, DEBUG_SAMPLE, and FULL are run from identical prepared inputs on a bounded fixture. Purchases, opportunities, deliveries, final states, weekly metrics, run metrics, run/trajectory/pairing identities, and invariant results must be identical. Only trace records, storage, and performance may differ.
 
-Trace-cost measurements record runtime, primary peak memory, Python peak allocations, persisted bytes, records, and bytes per processed event. FULL remains size-capped and is benchmarked only at a safe cohort size. Larger-scale FULL cost may be estimated linearly from bytes/event and clearly labelled as an estimate, not executed merely to create a large file.
+The frozen Phase 4D trace policy is:
+
+- `NONE` for performance benchmarks and the full-cohort run;
+- `SUMMARY` for verification runs that require aggregate diagnostics; and
+- `FULL` only for microtraces and bounded small verification fixtures.
+
+A retained FULL trace is limited to at most 256 agents and 50,000 events. A request exceeding either bound is rejected before execution; it is never silently truncated and represented as complete. Trace-cost measurements record runtime, primary peak memory, Python peak allocations, persisted bytes, records, and bytes per processed event. Larger-scale FULL cost may be estimated linearly from bounded bytes/event evidence and clearly labelled as an estimate, not executed merely to create a large file.
 
 ## 19. Failure-injection catalogue
 
@@ -336,9 +342,25 @@ The reference benchmark uses:
 - no final-state persistence; and
 - no scenario comparison or behavioural interpretation.
 
-Subset cohorts are computational fixtures only. Their identities include the subset rule and source-cohort hash; they do not become Phase 5 populations and their outcomes are not reported as research findings.
+Subset cohorts are computational fixtures only. Rank the approved persistent customers by SHA-256 of the UTF-8 encoding of `phase4d-benchmark-v1` concatenated with `customer_unique_id`, using an unambiguous delimiter fixed in configuration. Select the first `N` ranked identities for each size. The resulting 256, 1,000, 5,000, 10,000, and 25,000 cohorts are nested subsets of the full 52,230-customer cohort. Python's process-randomized `hash()` is prohibited.
 
-### 23.2 Scale progression
+Their identities include the namespace, delimiter rule, subset size, ordered customer-identity digest, and source-cohort hash. They are described as **deterministic benchmark subsets**, not statistically representative samples. They do not become Phase 5 populations and their outcomes are not reported as research findings.
+
+### 23.2 Dedicated certification seeds
+
+The frozen Phase 4D seed registry is:
+
+```text
+44001
+44002
+44003
+44004
+44005
+```
+
+Stable seed assignments are recorded in configuration and every generated evidence row. These seeds remain distinct from Phase 4B calibration seeds `410xx`, Phase 4B verification seeds `420xx`, and the Phase 4C smoke seed `43001`. They are certification/benchmark seeds only and do not select the Phase 5 research seed registry.
+
+### 23.3 Scale progression
 
 Use the progression:
 
@@ -346,13 +368,13 @@ Use the progression:
 256 -> 1,000 -> 5,000 -> 10,000 -> 25,000 -> 52,230 agents
 ```
 
-The 256-agent run is warm-up/instrument validation. Measure five repetitions through 10,000 agents, three at 25,000 if prior safety gates pass, and one full-cohort seed for feasibility. A second full-cohort run is required only when the first is within the safety envelope and needed to distinguish startup noise from a suspected anomaly.
+Use one unreported 256-agent instrument warm-up before the ladder and one unreported 10,000-agent warm-up before the primary timing measurements. Prefer five measured repetitions at the primary 10,000-agent size using the five dedicated seeds when execution cost remains reasonable. Fewer repetitions are permitted for larger cohorts under the declared protocol: three at 25,000 when prior safety gates pass and one required full-cohort seed. Every primary size must receive an explicit evidence status even if a later repetition is stopped for safety. A second full-cohort run is optional and permitted only to diagnose anomalous runtime, incomplete memory measurement, unexpected reconciliation, material environmental noise, or near-ceiling behaviour; its reason must be recorded.
 
 Each row reports preparation, engine-only, serialization, and end-to-end wall time; primary/secondary memory measures; processed events; opportunities; purchases; deliveries; maximum queue size; events/second; and agents/second. Results include hardware, OS, CPU count, Python/package versions, commit, configuration hash, seed, trace level, and measurement method.
 
-### 23.3 Warm-up and noise
+### 23.4 Warm-up and noise
 
-Run one unreported warm-up at the smallest size before timing. Alternate or deterministically rotate size order when practical, retain every repetition, and report median, minimum, maximum, and median absolute deviation rather than only a mean. Record background-system caveats. Benchmarks run in fresh subprocesses so memory and process state are isolated.
+Retain every repetition and report the individual measurements, median, minimum, maximum, and median absolute deviation rather than only a mean. Record background-system caveats. Benchmarks run in fresh subprocesses so memory and process state are isolated. The median end-to-end wall time is the primary timing statistic.
 
 Wall time uses `time.perf_counter_ns`. CPU time may be reported as context but does not replace wall time.
 
@@ -363,14 +385,14 @@ The proposal states both:
 - a baseline demonstration of 10,000 agents over 52 weekly periods and at least 30 independent seeds; and
 - that a singular complete baseline scenario run should finish within 60 seconds, with peak memory below 2 GB for the baseline configuration.
 
-The text does not explicitly say that all 30 seeds together must finish within 60 seconds. Phase 4D therefore freezes the following transparent interpretation for review:
+The text does not explicitly say that all 30 seeds together must finish within 60 seconds. For operational verification, the researcher freezes the following interpretation while retaining the ambiguity in the historical proposal wording:
 
 1. **single-run target:** one complete 10,000-agent, 364-day baseline run, including preparation, simulation, aggregation, and compact output, has median end-to-end wall time below 60 seconds and primary peak process memory below 2 GB on reported hardware;
-2. **30-seed evidence:** separately report an observed sequential 30-seed baseline benchmark if the staged safety checks pass; otherwise report a clearly labelled projection from measured single-seed repetitions with its assumptions;
-3. **no unstated batch target:** the 30-seed batch receives no invented 60-second pass threshold; its observed/projected duration and peak sequential memory are reported; and
+2. **30-seed evidence:** Phase 4D is not required to execute a complete production 30-seed batch. Calculate `projected_sequential_30_seed_runtime = 30 * measured_median_single_seed_runtime` from the repeated 10,000-agent benchmark and label it explicitly `PROJECTED`;
+3. **no unstated batch target:** the projected 30-seed batch receives no invented 60-second pass threshold and is never reported as observed runtime. A bounded multi-seed orchestration check may verify execution plumbing but is not a Phase 5 experiment;
 4. **no Phase 5 inference:** baseline benchmark outcomes are discarded or retained only as technical digests and are never analysed as scenario results.
 
-This interpretation must be approved before implementation planning. It does not freeze Phase 5's seed registry or final experiment population.
+The later requirement for at least 30 research seeds remains a Phase 5 experiment-design requirement. This Phase 4D interpretation does not freeze Phase 5's seed registry or final experiment population.
 
 ## 25. Memory measurement
 
@@ -379,9 +401,9 @@ Use two complementary standard-library measurements rather than add a heavyweigh
 1. **primary certification measure:** process peak working set/RSS, including Python, NumPy/pandas native allocations, heap, loaded artifacts, and output buffers. On Windows, a small `ctypes` wrapper around `GetProcessMemoryInfo` records `PeakWorkingSetSize` from the isolated child. A POSIX implementation may use `resource.getrusage` with platform units documented.
 2. **secondary diagnostic measure:** `tracemalloc` peak Python-managed allocations, useful for locating Python object pressure but explicitly incomplete for native allocations.
 
-If a platform-safe standard-library working-set measure cannot be established, an already-installed `psutil` may be used by the harness only after dependency review; Phase 4D must not add it automatically. The report names the exact method and never equates `tracemalloc` alone with total process memory.
+If the primary Windows whole-process measurement cannot be verified, an already-installed `psutil` may be used only as a documented fallback; adding it as a dependency requires a separate explicit dependency decision. Phase 4D must not add a heavyweight profiler. The report names the exact method and reports working set and `tracemalloc` separately without implying that they measure the same thing.
 
-For sequential 30-seed execution, report maximum per-process working set and batch wall time. Do not sum per-seed peak memory as if all seeds ran concurrently.
+For the projected sequential 30-seed cost, report the resource interpretation separately. Do not multiply or sum per-seed peak memory as if all seeds ran concurrently.
 
 ## 26. Scaling analysis
 
@@ -398,11 +420,11 @@ Implementation-level expectation (`heapq` operations and event volume) remains s
 
 ## 27. Full-cohort feasibility protocol
 
-Run one actual production-engine seed on the complete 52,230-customer approved cohort under the reference conditions in Section 23. Use trace NONE, omit final-state persistence, preserve compact weekly/run metrics, and hash-protect all inputs before and after.
+Run one actual production-engine seed on the complete 52,230-customer approved cohort using `shifted_c7_m30`, its approved regime-bound alpha, central signed-days delivery sensitivity, `theta_price = 0`, delivery shift zero, and trace NONE. Use the dedicated Phase 4D seed fixed by the implementation plan, omit final-state persistence, preserve compact weekly/run metrics, and hash-protect all inputs before and after.
 
 The full-cohort run is a feasibility/performance check only. It records wall time, peak working set, Python peak allocation, processed events, queue peak, throughput, invariants, and canonical behavioural digest. It does not establish the Phase 5 population.
 
-The implementation plan must propose explicit machine-safety ceilings for researcher approval before execution. Recommended starting ceilings are a 15-minute wall timeout and 4 GB working-set abort ceiling for the full cohort, while the research target remains 2 GB for the 10,000-agent baseline. Crossing a safety ceiling stops the child process and records `PERFORMANCE_LIMITATION`; it never triggers silent subset substitution or semantic optimization.
+The approved full-cohort abort/safety ceilings are 15 minutes wall-clock time and 4 GB process working set. They are not performance-pass thresholds. Crossing, or being demonstrably about to cross, either ceiling must terminate the isolated child cleanly where possible, preserve available diagnostics, and record a full-cohort performance limitation. It never triggers silent subset substitution, altered semantics, or a smaller replacement run. Only one successful full-cohort run is required; any optional diagnostic repetition follows the rules in Section 23.3.
 
 ## 28. Evidence concerning a 10,000-agent Phase 5 population
 
@@ -419,15 +441,15 @@ Any later choice must also consider statistical precision, scenario design, and 
 
 ## 29. Output and trace cost
 
-Measure compact result JSON/CSV bytes and, on a bounded workload, SUMMARY, DEBUG_SAMPLE, and FULL trace bytes. Report bytes per agent and per processed event, runtime ratio versus NONE, and memory difference. Large-scale trace sizes may be estimated from measured bytes/event with an explicit linearity caveat.
+Measure compact result JSON/CSV bytes and, on a bounded workload, SUMMARY, DEBUG_SAMPLE, and FULL trace bytes within the Section 18 limits. Report bytes per agent and per processed event, runtime ratio versus NONE, and memory difference. Large-scale trace sizes may be estimated from measured bytes/event with an explicit linearity caveat.
 
-Phase 4D may recommend a trace policy for later review but does not freeze the Phase 5 trace level.
+The Phase 4D verification trace policy is frozen in Section 18 but does not freeze the Phase 5 trace level.
 
 ## 30. Atomic-output decision
 
-Phase 4D should implement the narrow robustness improvement deferred by the Phase 4C review: write smoke and Phase 4D generated files to temporary sibling files, flush/close them, and replace destinations with `os.replace` only after complete serialization. Validate output isolation before creating the temporary file and remove orphaned temporary files on handled failure.
+Phase 4D will implement the approved narrow robustness improvement deferred by the Phase 4C review: create a temporary sibling file, write and validate complete content, flush/close it as required, and replace the destination with `os.replace`. Validate output isolation before creating the temporary file and remove orphaned temporary files on handled failure where safe.
 
-This fix is semantics-preserving, follows the existing Phase 4B atomic-writer pattern, and ensures cross-process byte-equality evidence cannot be confused by interrupted partial output. It requires focused RED-to-GREEN tests for interruption/failure and protected direct/hard-link aliases. It does not alter engine behaviour or previous smoke evidence.
+This fix is semantics-preserving, follows the existing Phase 4B atomic-writer pattern, and ensures cross-process byte-equality evidence cannot be confused by interrupted partial output. It requires focused RED-to-GREEN tests proving successful replacement, preservation of an existing destination after a pre-replacement write failure, unchanged behavioural outputs, cleanup where safe, and no mutation of protected direct/hard-link aliases. It does not alter engine behaviour or previous smoke evidence.
 
 ## 31. Generated evidence artifacts
 
@@ -482,19 +504,18 @@ Weak speed, high memory, or inconvenient scaling does not justify a behaviour ch
 
 ## 34. Certification gates and statuses
 
-### 34.1 Correctness gates
+### 34.1 Frozen gates
 
 | Gate | Pass condition |
 | --- | --- |
-| G1 Semantic microtraces | Every expected event, calculation, transition, queue state, and output matches exactly. |
-| G2 Invariants/reconciliation | Zero unresolved conservation, identity, queue, delivery, weekly, or denominator failures. |
-| G3 Ordering/boundaries | Insertion-independent frozen order, delivery precedence, and exact `[0,364)`/52-week behavior. |
-| G4 Cross-phase parity/binding | All four scheduling paths match exactly and each alpha/parameter provenance is bound correctly. |
-| G5 Replay/RNG/CRN/trace | Required byte/numeric equality and declared causal divergence rules pass across fresh processes. |
-| G6 Failure behavior | Every invalid input fails explicitly without silent repair or protected mutation. |
-| G7 Integrity | All protected hashes and campaign source/config identities remain unchanged. |
+| G1 Manual semantic correctness | All ten approved microtraces match their independent event/state/accounting oracles. |
+| G2 Invariants/reconciliation | Zero unresolved conservation, identity, queue, delivery, weekly, or accounting failures. |
+| G3 Deterministic reproducibility | Required fresh-process replay, RNG-domain isolation, CRN boundaries, ordering/boundaries, trace invariance, and explicit failure behaviour pass. |
+| G4 Cross-phase parity | Phase 4B/4C opportunity scheduling parity remains exact for all four approved regimes, and alpha/provenance binding succeeds. |
+| G5 Integrity | All protected hashes and campaign source/config identities remain unchanged. |
+| G6 Performance status | The 10,000-agent one-seed runtime and memory results are measured and reported against the approved target; this gate determines performance status rather than scientific correctness. |
 
-Any failed correctness gate yields overall `FAIL`. Performance measurement cannot override it.
+Any unresolved failure in G1–G5 yields overall `FAIL`. G6 cannot override correctness and a G6 target miss alone cannot produce `FAIL`.
 
 ### 34.2 Performance status
 
@@ -507,9 +528,9 @@ Performance is recorded separately:
 
 ### 34.3 Overall certification
 
-- `PASS`: all correctness gates pass and performance status is `TARGET_MET`, with full-cohort feasibility reported;
-- `PASS_WITH_PERFORMANCE_LIMITATION`: all correctness gates pass, but the lightweight target or full-cohort feasibility has a measured limitation; and
-- `FAIL`: any correctness/integrity gate fails or a required correctness layer is not completed.
+- `PASS`: G1–G5 pass, the primary 10,000-agent target passes, and full-cohort feasibility has an evidence status;
+- `PASS_WITH_PERFORMANCE_LIMITATION`: G1–G5 pass, but one or more declared performance targets or the full-cohort feasibility protocol has a measured limitation; and
+- `FAIL`: any unresolved failure exists in G1–G5 or a required correctness layer is not completed.
 
 `NOT_MEASURED` cannot produce an unconditional `PASS`; it requires researcher review and a qualified outcome. Certification logic is deterministic from gate records, not a weighted score.
 
@@ -613,20 +634,11 @@ Normal pytest remains synthetic and deterministic. Real Olist/full-cohort certif
 
 Phase 4D does not write thesis chapters.
 
-## 39. Decisions deferred to researcher review
+## 39. Frozen Phase 4D researcher decisions and remaining deferrals
 
-Before implementation planning or the real campaign, researcher review must confirm:
+The researcher has approved the operational one-seed target interpretation, projected rather than required observed 30-seed cost, seeds `44001`–`44005`, the `phase4d-benchmark-v1` nested SHA-256 subsets, one required full-cohort run, 15-minute/4-GB abort ceilings, bounded FULL traces, native Windows plus `tracemalloc` memory evidence, and the atomic smoke-output fix. These are frozen Phase 4D verification decisions.
 
-1. the interpretation of `<60 seconds` and `<2 GB` as single 10,000-agent run targets, with 30-seed cost reported separately;
-2. whether the 30-seed performance evidence must be observed in full or may be projected when safety/resource gates advise against completion;
-3. the dedicated Phase 4D benchmark/replay seed registry, which must not silently become the Phase 5 seed registry;
-4. the 10,000-agent and scaling-subset deterministic SHA-256 selection rule;
-5. the recommended 15-minute/4-GB full-cohort safety ceilings and the smaller-workload safety ceilings;
-6. whether a second full-cohort repetition is required when the first completes normally;
-7. the retention policy for bounded FULL traces after digest/size evidence is recorded; and
-8. whether `psutil` may be used only as a fallback if the standard-library Windows working-set measurement cannot be verified.
-
-These decisions do not authorize Phase 5 population, scenario, price, delivery-shift, uncertainty, or seed choices.
+Still deferred to Phase 5 are the final experiment population, research seed registry/count beyond the proposal minimum, scenario matrix, nonzero price sensitivity assumptions, delivery shifts, uncertainty combinations, final trace policy, and substantive statistical summaries. Phase 4D evidence may inform but cannot automatically determine them.
 
 ## 40. Phase 5 boundary
 
