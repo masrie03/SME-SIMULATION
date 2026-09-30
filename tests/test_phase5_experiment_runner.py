@@ -74,7 +74,7 @@ def test_report_states_evidence_boundary_and_deferred_phases(tmp_path: Path) -> 
     result = run_phase5a_design(config, tmp_path, engine_config=engine_config)
     report = render_phase5a_design_report(result)
     assert "not statistically representative of Malaysian SMEs or customers" in report
-    assert "No Phase 5B price-sensitivity research was performed." in report
+    assert "Phase 5B price-sensitivity assumptions are configuration metadata only" in report
     assert "No Phase 5C seed-stability experiment was performed." in report
     assert "No Phase 5D scenario execution was performed." in report
     assert "13" in report and "12" in report and "24" in report

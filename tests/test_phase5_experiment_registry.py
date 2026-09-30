@@ -58,9 +58,8 @@ def test_delivery_uncertainty_registry_is_exact_three_by_eight() -> None:
     assert not any(hasattr(cell, name) for cell in cells for name in ("weight", "probability", "rank"))
 
 
-def test_price_uncertainty_shape_exists_but_is_locked_pending_phase5b() -> None:
+def test_price_uncertainty_registry_is_unlocked_exact_three_by_three() -> None:
     from sme_sim.simulation.experiment_registry import (
-        Phase5RegistryError,
         build_price_uncertainty_registry,
         require_executable_price_sensitivity,
     )
@@ -69,10 +68,22 @@ def test_price_uncertainty_shape_exists_but_is_locked_pending_phase5b() -> None:
     assert len(cells) == 9
     assert {cell.price_sensitivity_id for cell in cells} == {"low", "central", "high"}
     assert {cell.price_change for cell in cells} == {-0.10, 0.0, 0.10}
-    assert all(cell.locked and cell.theta_price is None for cell in cells)
-    with pytest.raises(Phase5RegistryError, match="Phase 5B"):
-        require_executable_price_sensitivity(_config(), "central")
+    assert {cell.theta_price for cell in cells} == {-1.0, -2.5, -4.0}
+    assert {cell.provenance_class for cell in cells} == {"literature_informed_assumption"}
+    assert all(not cell.locked for cell in cells)
+    assert all(cell.delivery_shift_days == 0.0 for cell in cells)
+    assert all(cell.opportunity_registry_id == "shifted_c7_m30" for cell in cells)
+    assert all(cell.price_utility_contribution == 0.0 for cell in cells if cell.price_change == 0.0)
+    assert require_executable_price_sensitivity(_config(), "central") == -2.5
     assert require_executable_price_sensitivity(_config(), "zero_reference") == 0.0
+
+
+def test_primary_scenarios_bind_central_without_executing() -> None:
+    from sme_sim.simulation.experiment_registry import build_primary_scenario_registry
+
+    cells = build_primary_scenario_registry(_config())
+    assert all(cell.price_sensitivity_id == "central" for cell in cells)
+    assert all(cell.locked_pending_phase5b is False for cell in cells)
 
 
 def test_no_cartesian_product_or_execution_path_is_created() -> None:
@@ -98,7 +109,7 @@ def test_no_cartesian_product_or_execution_path_is_created() -> None:
     assert len(registry.opportunity_robustness) == 12
     assert len(registry.delivery_uncertainty) == 24
     assert len(registry.price_uncertainty) == 9
-    assert registry.price_uncertainty_locked is True
+    assert registry.price_uncertainty_locked is False
     assert registry.execution_enabled is False
     assert not hasattr(registry, "cartesian_product")
     assert registry.opportunity_alpha_bindings == bindings

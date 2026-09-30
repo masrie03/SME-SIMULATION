@@ -1,4 +1,4 @@
-"""Strict declarative contract for Phase 5A experiment design only."""
+"""Strict declarative contract for the frozen Phase 5 experiment design."""
 
 from __future__ import annotations
 
@@ -31,8 +31,9 @@ class Phase5PopulationSpec:
 @dataclass(frozen=True)
 class PriceSensitivityEntry:
     status: str
-    theta_price: float | None
-    provenance: str
+    theta_price: float
+    provenance_class: str
+    interpretation: str
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,7 @@ class Phase5ExperimentConfig:
     delivery_sensitivity_primary: str
     delivery_sensitivity_entries: tuple[str, ...]
     price_sensitivity_registry: Mapping[str, PriceSensitivityEntry]
+    primary_price_sensitivity: str
     raw: Mapping[str, object]
     trace_level: str
     phase_boundaries: Mapping[str, bool]
@@ -57,6 +59,7 @@ class Phase5ExperimentConfig:
         expected_top = {
             "schema_version", "phase", "execution_enabled", "population",
             "opportunity", "delivery_sensitivity", "price_sensitivity_registry",
+            "primary_price_sensitivity",
             "scenario_levels", "primary_scenarios", "opportunity_robustness",
             "delivery_uncertainty", "price_uncertainty", "seeds", "outcomes",
             "evidence_tiers", "trace", "phase_boundaries", "protected_inputs",
@@ -85,14 +88,13 @@ class Phase5ExperimentConfig:
         registry: dict[str, PriceSensitivityEntry] = {}
         for name, value in registry_raw.items():
             item = _mapping(value, f"price_sensitivity_registry.{name}")
-            _exact(item, {"status", "theta_price", "provenance"}, f"price_sensitivity_registry.{name}")
-            theta = item["theta_price"]
-            if theta is not None:
-                theta = _number(theta, f"price_sensitivity_registry.{name}.theta_price")
+            _exact(item, {"status", "theta_price", "provenance_class", "interpretation"}, f"price_sensitivity_registry.{name}")
+            theta = _number(item["theta_price"], f"price_sensitivity_registry.{name}.theta_price")
             registry[str(name)] = PriceSensitivityEntry(
                 _string(item["status"], f"price_sensitivity_registry.{name}.status"),
                 theta,
-                _string(item["provenance"], f"price_sensitivity_registry.{name}.provenance"),
+                _string(item["provenance_class"], f"price_sensitivity_registry.{name}.provenance_class"),
+                _string(item["interpretation"], f"price_sensitivity_registry.{name}.interpretation"),
             )
         trace = _mapping(raw["trace"], "trace")
         boundaries_raw = _mapping(raw["phase_boundaries"], "phase_boundaries")
@@ -108,6 +110,7 @@ class Phase5ExperimentConfig:
             _string(delivery["primary"], "delivery_sensitivity.primary"),
             _strings(delivery["entries"], "delivery_sensitivity.entries"),
             MappingProxyType(registry),
+            _string(raw["primary_price_sensitivity"], "primary_price_sensitivity"),
             MappingProxyType(dict(raw)),
             _string(trace["production_level"], "trace.production_level"),
             MappingProxyType({str(k): _boolean(v, f"phase_boundaries.{k}") for k, v in boundaries_raw.items()}),
@@ -123,10 +126,10 @@ def load_phase5_experiment_config(path: str | Path) -> Phase5ExperimentConfig:
 
 
 def _validate(config: Phase5ExperimentConfig) -> None:
-    if config.schema_version != 1 or config.phase != "PHASE_5A_DESIGN_ONLY":
-        raise Phase5ExperimentConfigError("Phase 5A schema/phase is frozen")
+    if config.schema_version != 1 or config.phase != "PHASE_5B_PRICE_EVIDENCE":
+        raise Phase5ExperimentConfigError("Phase 5B schema/phase is frozen")
     if config.execution_enabled:
-        raise Phase5ExperimentConfigError("experiment execution is prohibited in Phase 5A")
+        raise Phase5ExperimentConfigError("experiment execution remains prohibited in Phase 5B")
     expected_population = Phase5PopulationSpec(
         "phase5_research_population_v1",
         "data/processed/olist_simulation_initialization.csv",
@@ -152,16 +155,30 @@ def _validate(config: Phase5ExperimentConfig) -> None:
     if tuple(config.price_sensitivity_registry) != ("zero_reference", "low", "central", "high"):
         raise Phase5ExperimentConfigError("price sensitivity registry is frozen")
     zero = config.price_sensitivity_registry["zero_reference"]
-    if zero.status != "APPROVED" or zero.theta_price != 0.0:
-        raise Phase5ExperimentConfigError("zero price reference must remain approved at zero")
-    for name in ("low", "central", "high"):
+    if (zero.status, zero.theta_price, zero.provenance_class, zero.interpretation) != (
+        "APPROVED", 0.0, "scenario_controlled", "no price response / ablation reference",
+    ):
+        raise Phase5ExperimentConfigError("zero price reference differs from the frozen contract")
+    expected_price = {
+        "low": (-1.0, "weak-to-moderate price sensitivity"),
+        "central": (-2.5, "central exploratory price sensitivity"),
+        "high": (-4.0, "strong but bounded price sensitivity"),
+    }
+    for name, (theta, interpretation) in expected_price.items():
         entry = config.price_sensitivity_registry[name]
-        if entry.status != "PENDING_PHASE_5B" or entry.theta_price is not None:
-            raise Phase5ExperimentConfigError("nonzero price sensitivity requires Phase 5B approval")
+        if (
+            entry.status != "APPROVED"
+            or entry.theta_price != theta
+            or entry.provenance_class != "literature_informed_assumption"
+            or entry.interpretation != interpretation
+        ):
+            raise Phase5ExperimentConfigError("price sensitivity registry differs from the frozen Phase 5B decision")
+    if config.primary_price_sensitivity != "central":
+        raise Phase5ExperimentConfigError("central must remain the primary Phase 5 price sensitivity")
     if config.trace_level != "NONE":
         raise Phase5ExperimentConfigError("production trace must remain NONE")
     expected_boundaries = {
-        "phase5b_price_selection": False,
+        "phase5b_price_selection": True,
         "phase5c_seed_stability": False,
         "phase5d_scenario_execution": False,
         "simulation_execution": False,
@@ -208,13 +225,28 @@ def _validate_frozen_raw_contract(config: Phase5ExperimentConfig) -> None:
     if raw["price_sensitivity_registry"] != {
         "zero_reference": {
             "status": "APPROVED", "theta_price": 0.0,
-            "provenance": "phase3d_scenario_controlled_zero_reference",
+            "provenance_class": "scenario_controlled",
+            "interpretation": "no price response / ablation reference",
         },
-        "low": {"status": "PENDING_PHASE_5B", "theta_price": None, "provenance": "unresolved"},
-        "central": {"status": "PENDING_PHASE_5B", "theta_price": None, "provenance": "unresolved"},
-        "high": {"status": "PENDING_PHASE_5B", "theta_price": None, "provenance": "unresolved"},
+        "low": {
+            "status": "APPROVED", "theta_price": -1.0,
+            "provenance_class": "literature_informed_assumption",
+            "interpretation": "weak-to-moderate price sensitivity",
+        },
+        "central": {
+            "status": "APPROVED", "theta_price": -2.5,
+            "provenance_class": "literature_informed_assumption",
+            "interpretation": "central exploratory price sensitivity",
+        },
+        "high": {
+            "status": "APPROVED", "theta_price": -4.0,
+            "provenance_class": "literature_informed_assumption",
+            "interpretation": "strong but bounded price sensitivity",
+        },
     }:
         raise Phase5ExperimentConfigError("price sensitivity registry contract is frozen")
+    if raw["primary_price_sensitivity"] != "central":
+        raise Phase5ExperimentConfigError("primary price sensitivity contract is frozen")
 
     scenario_levels = _mapping(raw["scenario_levels"], "scenario_levels")
     expected_levels = {
@@ -262,10 +294,10 @@ def _validate_frozen_raw_contract(config: Phase5ExperimentConfig) -> None:
     }:
         raise Phase5ExperimentConfigError("delivery uncertainty contract is frozen")
     if raw["price_uncertainty"] != {
-        "locked": True, "unlock_phase": "PHASE_5B",
+        "locked": False, "unlock_phase": "PHASE_5B",
         "sensitivity_levels": ["low", "central", "high"],
         "price_changes": [-0.10, 0.00, 0.10],
-        "delivery_shift_days": 0, "expected_future_cells": 9,
+        "delivery_shift_days": 0, "expected_cells": 9,
     }:
         raise Phase5ExperimentConfigError("price uncertainty contract is frozen")
 
@@ -309,7 +341,7 @@ def _validate_frozen_raw_contract(config: Phase5ExperimentConfig) -> None:
     if raw["evidence_tiers"] != {
         "tier_1_primary": "primary_13_scenarios",
         "tier_2_opportunity_robustness": "targeted_3_contexts_x_4_regimes",
-        "tier_3_parameter_uncertainty": "targeted_delivery_and_locked_future_price",
+        "tier_3_parameter_uncertainty": "targeted_delivery_and_price",
         "cartesian_product_permitted": False,
     }:
         raise Phase5ExperimentConfigError("evidence-tier contract is frozen")

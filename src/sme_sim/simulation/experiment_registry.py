@@ -13,6 +13,10 @@ from sme_sim.simulation.engine_config import (
     load_simulation_engine_config,
 )
 from sme_sim.simulation.handoff import load_and_validate_handoff
+from sme_sim.simulation.price_sensitivity import (
+    price_exposure,
+    price_utility_contribution,
+)
 
 
 class Phase5RegistryError(ValueError):
@@ -27,7 +31,7 @@ class PrimaryScenarioCell:
     delivery_shift_days: float
     role: str
     price_sensitivity_id: str = "central"
-    locked_pending_phase5b: bool = True
+    locked_pending_phase5b: bool = False
 
 
 @dataclass(frozen=True)
@@ -54,10 +58,14 @@ class DeliveryUncertaintyCell:
 class PriceUncertaintyCell:
     cell_id: str
     price_sensitivity_id: str
-    theta_price: float | None
+    theta_price: float
+    provenance_class: str
+    interpretation: str
     price_change: float
     price_exposure: float
     delivery_shift_days: float
+    opportunity_registry_id: str
+    price_utility_contribution: float
     locked: bool
 
 
@@ -88,9 +96,10 @@ def build_primary_scenario_registry(
     cells = tuple(PrimaryScenarioCell(
         scenario_id=_text(item, "scenario_id"),
         price_change=_number(item, "price_change"),
-        price_exposure=math.log1p(_number(item, "price_change")),
+        price_exposure=price_exposure(_number(item, "price_change")),
         delivery_shift_days=_number(item, "delivery_shift_days"),
         role=_text(item, "role"),
+        price_sensitivity_id=config.primary_price_sensitivity,
     ) for item in (_mapping(value, "primary scenario") for value in raw))
     expected_ids = (
         "P-10_D0", "P-5_D0", "P0_D0", "P+5_D0", "P+10_D0",
@@ -115,7 +124,7 @@ def build_opportunity_robustness_registry(
             cell_id=f"{_text(context, 'context_id')}__{regime}",
             context_id=_text(context, "context_id"),
             price_change=_number(context, "price_change"),
-            price_exposure=math.log1p(_number(context, "price_change")),
+            price_exposure=price_exposure(_number(context, "price_change")),
             delivery_shift_days=_number(context, "delivery_shift_days"),
             opportunity_registry_id=regime,
         )
@@ -160,16 +169,24 @@ def build_price_uncertainty_registry(
             cell_id=f"{level.upper()}__P{change:+g}",
             price_sensitivity_id=level,
             theta_price=config.price_sensitivity_registry[level].theta_price,
+            provenance_class=config.price_sensitivity_registry[level].provenance_class,
+            interpretation=config.price_sensitivity_registry[level].interpretation,
             price_change=change,
-            price_exposure=math.log1p(change),
+            price_exposure=price_exposure(change),
             delivery_shift_days=float(raw["delivery_shift_days"]),
+            opportunity_registry_id=config.primary_opportunity_regime,
+            price_utility_contribution=price_utility_contribution(
+                config.price_sensitivity_registry[level].theta_price, change,
+            ),
             locked=locked,
         )
         for level in levels
         for change in changes
     )
-    if not locked or len(cells) != 9 or int(raw["expected_future_cells"]) != 9:
-        raise Phase5RegistryError("price uncertainty must remain a locked nine-cell structure")
+    if locked or len(cells) != 9 or int(raw["expected_cells"]) != 9:
+        raise Phase5RegistryError("price uncertainty must be the unlocked nine-cell Phase 5B structure")
+    if set(levels) != {"low", "central", "high"} or "zero_reference" in levels:
+        raise Phase5RegistryError("price uncertainty must exclude the zero-reference ablation")
     return cells
 
 
@@ -180,9 +197,9 @@ def require_executable_price_sensitivity(
         entry = config.price_sensitivity_registry[registry_id]
     except KeyError as exc:
         raise Phase5RegistryError(f"unknown price sensitivity: {registry_id}") from exc
-    if entry.theta_price is None or entry.status != "APPROVED":
+    if entry.status != "APPROVED":
         raise Phase5RegistryError(
-            f"price sensitivity {registry_id} remains unresolved pending Phase 5B"
+            f"price sensitivity {registry_id} is not approved"
         )
     return entry.theta_price
 
@@ -210,7 +227,7 @@ def build_experiment_design_registry(
         delivery_uncertainty=build_delivery_uncertainty_registry(config),
         price_uncertainty=build_price_uncertainty_registry(config),
         opportunity_alpha_bindings=opportunity_alpha_bindings,
-        price_uncertainty_locked=True,
+        price_uncertainty_locked=False,
         execution_enabled=False,
     )
 

@@ -75,7 +75,7 @@ def test_evidence_tiers_are_targeted_and_not_cartesian() -> None:
     tiers = _contract().evidence_tiers
     assert tiers.tier_1_primary == "primary_13_scenarios"
     assert tiers.tier_2_opportunity_robustness == "targeted_3_contexts_x_4_regimes"
-    assert tiers.tier_3_parameter_uncertainty == "targeted_delivery_and_locked_future_price"
+    assert tiers.tier_3_parameter_uncertainty == "targeted_delivery_and_price"
     assert tiers.cartesian_product_permitted is False
 
 

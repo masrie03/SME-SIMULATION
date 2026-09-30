@@ -126,7 +126,7 @@ def _validate(contract: Phase5AnalysisContract) -> None:
         raise Phase5AnalysisContractError("Phase 5A outcome contract differs from the frozen design")
     expected_tiers = EvidenceTierContract(
         "primary_13_scenarios", "targeted_3_contexts_x_4_regimes",
-        "targeted_delivery_and_locked_future_price", False,
+        "targeted_delivery_and_price", False,
     )
     if contract.evidence_tiers != expected_tiers:
         raise Phase5AnalysisContractError("Phase 5A evidence tiers differ from the frozen design")
