@@ -205,6 +205,17 @@ def _validate_frozen_raw_contract(config: Phase5ExperimentConfig) -> None:
     if delivery.get("weights_permitted") is not False or delivery.get("ranking_permitted") is not False:
         raise Phase5ExperimentConfigError("delivery sensitivity policy differs from the frozen contract")
 
+    if raw["price_sensitivity_registry"] != {
+        "zero_reference": {
+            "status": "APPROVED", "theta_price": 0.0,
+            "provenance": "phase3d_scenario_controlled_zero_reference",
+        },
+        "low": {"status": "PENDING_PHASE_5B", "theta_price": None, "provenance": "unresolved"},
+        "central": {"status": "PENDING_PHASE_5B", "theta_price": None, "provenance": "unresolved"},
+        "high": {"status": "PENDING_PHASE_5B", "theta_price": None, "provenance": "unresolved"},
+    }:
+        raise Phase5ExperimentConfigError("price sensitivity registry contract is frozen")
+
     scenario_levels = _mapping(raw["scenario_levels"], "scenario_levels")
     expected_levels = {
         "price_changes": [-0.10, -0.05, 0.00, 0.05, 0.10],
@@ -257,6 +268,53 @@ def _validate_frozen_raw_contract(config: Phase5ExperimentConfig) -> None:
         "delivery_shift_days": 0, "expected_future_cells": 9,
     }:
         raise Phase5ExperimentConfigError("price uncertainty contract is frozen")
+
+    if raw["seeds"] != {
+        "candidate_registry": list(range(51_001, 51_041)),
+        "stability_checkpoints": [5, 10, 20, 30, 40],
+        "minimum_final_count": 30,
+        "final_count": None,
+        "final_decision_phase": "PHASE_5C",
+        "common_random_numbers": True,
+        "scenario_seed_assignment": "same_seed_across_scenarios",
+    }:
+        raise Phase5ExperimentConfigError("seed contract is frozen")
+    if raw["outcomes"] != {
+        "primary": {
+            "name": "retention_rate_52w",
+            "definition": "initial_customers_with_at_least_one_qualifying_simulated_repeat_divided_by_initial_customers",
+            "horizon_weeks": 52,
+        },
+        "secondary": [
+            "total_repeat_purchases", "purchases_per_customer",
+            "opportunity_to_purchase_conversion_rate",
+            "mean_repeat_purchases_among_retained_customers",
+            "weekly_repeat_purchase_count", "weekly_cumulative_retained_customers",
+            "opportunity_count_per_customer", "delivery_experience_summaries",
+        ],
+        "paired_differences": [
+            "delta_retention", "delta_purchases_per_customer", "delta_conversion",
+        ],
+        "scenario_summary_statistics": [
+            "mean", "median", "standard_deviation", "minimum", "maximum",
+            "percentile_2_5", "percentile_97_5",
+        ],
+        "paired_summary_statistics": [
+            "mean_paired_difference", "median_paired_difference",
+            "percentile_2_5", "percentile_97_5",
+        ],
+        "classical_p_values_primary": False,
+    }:
+        raise Phase5ExperimentConfigError("outcome contract is frozen")
+    if raw["evidence_tiers"] != {
+        "tier_1_primary": "primary_13_scenarios",
+        "tier_2_opportunity_robustness": "targeted_3_contexts_x_4_regimes",
+        "tier_3_parameter_uncertainty": "targeted_delivery_and_locked_future_price",
+        "cartesian_product_permitted": False,
+    }:
+        raise Phase5ExperimentConfigError("evidence-tier contract is frozen")
+    if raw["trace"] != {"production_level": "NONE"}:
+        raise Phase5ExperimentConfigError("trace contract is frozen")
 
     expected_protected = {
         "initialization": ("data/processed/olist_simulation_initialization.csv", "eecd96b9814d9610083ae6055fe9ebcc90b80d3c7f246e71f87ad67f8a18a62f"),

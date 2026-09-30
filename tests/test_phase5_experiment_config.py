@@ -105,6 +105,11 @@ def test_phase_boundaries_prohibit_all_experiment_execution() -> None:
         lambda raw: raw["price_uncertainty"].update({"unlock_phase": "PHASE_5A"}),
         lambda raw: raw["outputs"].update({"report": "outputs/reports/redirected.md"}),
         lambda raw: raw["protected_inputs"].pop("phase4d_certification"),
+        lambda raw: raw["price_sensitivity_registry"]["zero_reference"].update({"provenance": "altered"}),
+        lambda raw: raw["seeds"].update({"unexpected": True}),
+        lambda raw: raw["outcomes"].update({"unexpected": "metric"}),
+        lambda raw: raw["evidence_tiers"].update({"unexpected": "tier"}),
+        lambda raw: raw["trace"].update({"unexpected": "field"}),
     ),
 )
 def test_nested_frozen_contract_drift_is_rejected(tmp_path: Path, mutation) -> None:

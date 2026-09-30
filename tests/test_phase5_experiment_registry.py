@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import pytest
 
@@ -105,11 +106,19 @@ def test_no_cartesian_product_or_execution_path_is_created() -> None:
 
 def test_exact_protected_handoff_alpha_bindings_are_materialized(tmp_path) -> None:
     from phase4c_fixtures import synthetic_engine_config
+    from sme_sim.simulation.engine_config import ProtectedArtifactSpec
     from sme_sim.simulation.experiment_registry import bind_protected_opportunity_alphas
 
     engine_config = synthetic_engine_config(tmp_path)
+    specs = dict(_config().protected_inputs)
+    specs["handoff_manifest"] = ProtectedArtifactSpec(
+        "handoff_manifest",
+        engine_config.protected_inputs["handoff_manifest"].path,
+        engine_config.protected_inputs["handoff_manifest"].sha256,
+    )
+    config = replace(_config(), protected_inputs=specs)
     bindings = bind_protected_opportunity_alphas(
-        _config(), tmp_path, engine_config=engine_config,
+        config, tmp_path, engine_config=engine_config,
     )
     assert [item.opportunity_registry_id for item in bindings] == [
         "shifted_c7_m30", "shifted_c14_m60", "periodic_c7_i30", "periodic_c14_i60",
@@ -119,3 +128,16 @@ def test_exact_protected_handoff_alpha_bindings_are_materialized(tmp_path) -> No
     ]
     assert all(len(item.regime_id) == 64 for item in bindings)
     assert all(item.provenance == "protected_phase4b_handoff" for item in bindings)
+
+
+def test_alpha_binding_rejects_phase5_engine_handoff_hash_mismatch(tmp_path) -> None:
+    from phase4c_fixtures import synthetic_engine_config
+    from sme_sim.simulation.experiment_registry import (
+        Phase5RegistryError,
+        bind_protected_opportunity_alphas,
+    )
+
+    with pytest.raises(Phase5RegistryError, match="handoff hashes differ"):
+        bind_protected_opportunity_alphas(
+            _config(), tmp_path, engine_config=synthetic_engine_config(tmp_path),
+        )

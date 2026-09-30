@@ -37,17 +37,24 @@ def _prepared(tmp_path: Path):
     from phase4c_fixtures import synthetic_engine_config
 
     config = load_phase5_experiment_config(ROOT / "configs" / "phase5_experiment.yaml")
+    engine_config = synthetic_engine_config(tmp_path)
     source_path = tmp_path / config.population.source_path
     source_path.parent.mkdir(parents=True)
     _source().to_csv(source_path, index=False)
     protected = {}
     for name, original in config.protected_inputs.items():
+        if name == "handoff_manifest":
+            engine_handoff = engine_config.protected_inputs["handoff_manifest"]
+            protected[name] = ProtectedArtifactSpec(
+                name, engine_handoff.path, engine_handoff.sha256,
+            )
+            continue
         path = tmp_path / original.path
         path.parent.mkdir(parents=True, exist_ok=True)
         if name != "initialization":
             path.write_text(f"protected-{name}\n", encoding="utf-8")
         protected[name] = ProtectedArtifactSpec(name, original.path, sha256(path.read_bytes()).hexdigest())
-    return replace(config, protected_inputs=protected), synthetic_engine_config(tmp_path)
+    return replace(config, protected_inputs=protected), engine_config
 
 
 def test_runner_builds_only_approved_design_artifacts(tmp_path: Path) -> None:

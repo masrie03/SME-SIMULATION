@@ -224,7 +224,6 @@ def bind_protected_opportunity_alphas(
     """Resolve exact regime-specific alphas through the tested Phase 4C handoff."""
 
     root = Path(repository_root).resolve()
-    supplied = engine_config is not None
     if engine_config is None:
         engine_path = Path(config.protected_inputs["phase4c_engine_config"].path)
         if not engine_path.is_absolute():
@@ -233,7 +232,7 @@ def bind_protected_opportunity_alphas(
     handoff_spec = engine_config.protected_inputs.get("handoff_manifest")
     if handoff_spec is None:
         raise Phase5RegistryError("engine configuration lacks protected handoff provenance")
-    if not supplied and handoff_spec.sha256 != config.protected_inputs["handoff_manifest"].sha256:
+    if handoff_spec.sha256 != config.protected_inputs["handoff_manifest"].sha256:
         raise Phase5RegistryError("Phase 5A and engine handoff hashes differ")
     registry_ids = (config.primary_opportunity_regime, *config.opportunity_robustness_regimes)
     bindings: list[OpportunityAlphaBinding] = []
