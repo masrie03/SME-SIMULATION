@@ -1,0 +1,36 @@
+schema_version: 1
+phase: PHASE_5D_PRIMARY_EXPERIMENTS
+execution_enabled: true
+population_id: phase5_research_population_v1
+population_count: 10000
+population_hash: 2bd5945e9ea9f70a11bd9316060246689faaf63ea8736d11609af58518b81dfb
+opportunity_registry_id: shifted_c7_m30
+price_sensitivity: {registry_id: central, theta_price: -2.5, provenance_class: literature_informed_assumption}
+delivery_sensitivity_id: central_refit
+seeds: [51001, 51002, 51003, 51004, 51005, 51006, 51007, 51008, 51009, 51010, 51011, 51012, 51013, 51014, 51015, 51016, 51017, 51018, 51019, 51020, 51021, 51022, 51023, 51024, 51025, 51026, 51027, 51028, 51029, 51030]
+trace_level: NONE
+reuse:
+  source_directory: outputs/experiments/phase5c/runs
+  allowed_scenarios: [P0_D0, P-10_D-5, P+10_D+5]
+  expected_candidate_count: 90
+protected_inputs:
+  phase5_config: {path: configs/phase5_experiment.yaml, sha256: ba2f5142374e40bba8df47363ea6bc05accda5d285434b58da2a0fc5103fd1c6}
+  phase5b_evidence: {path: docs/evidence/phase5b_price_sensitivity_evidence.md, sha256: 864ebd7a3820c3dfce580a6fc6edb6d6d31a861b3acdfd3f12a9944582690b67}
+  phase5c_config: {path: configs/phase5c_seed_stability.yaml, sha256: 3b1934ff329436f3376136ab4bd126e24523a2fd21ee447dd71775592fc739fa}
+  phase5c_decision: {path: outputs/experiments/phase5c/phase5c_decision.json, sha256: 3ce2fc0273f27e8430bfbece14b84c2be1bc239d03657300de2290299fcd266}
+  phase5c_runs: {path: outputs/experiments/phase5c/phase5c_runs.csv, sha256: 879c357c8eb4d4aa59af50ea892fe90d0db1e88fb99a1608bc1473401e1a1882}
+  population: {path: data/processed/phase5_research_population.csv, sha256: 22dfbeed3e0c8b4fa864ab168c9c789f7db768247bdbdc54344da86a93bcbee9}
+  engine_config: {path: configs/simulation_engine.yaml, sha256: eba98a27ab1c557c3b3f198425eea9d01710db90d20b5403bdb06084c1afb566}
+  phase4d_certification: {path: outputs/verification/phase4d_certification.json, sha256: f55647ec2f531200a3e78bfbb8c23c04ad9b7ffaf1a2c1c16664971fc520400c}
+outputs:
+  run_directory: outputs/experiments/phase5d/runs
+  runs: outputs/experiments/phase5d/phase5d_runs.csv
+  scenario_summary: outputs/experiments/phase5d/phase5d_scenario_summary.csv
+  paired_deltas: outputs/experiments/phase5d/phase5d_paired_deltas.csv
+  paired_summary: outputs/experiments/phase5d/phase5d_paired_summary.csv
+  weekly_summary: outputs/experiments/phase5d/phase5d_weekly_summary.csv
+  joint_contrasts: outputs/experiments/phase5d/phase5d_joint_contrasts.csv
+  reuse_manifest: outputs/experiments/phase5d/phase5d_reuse_manifest.csv
+  manifest: outputs/experiments/phase5d/phase5d_manifest.json
+  report: outputs/reports/phase5d_primary_experiments.md
+phase_boundaries: {phase5e_execution: false, alpha_calibration: false, behavioural_refit: false}
