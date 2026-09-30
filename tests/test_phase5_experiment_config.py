@@ -92,3 +92,30 @@ def test_phase_boundaries_prohibit_all_experiment_execution() -> None:
         "alpha_calibration": False,
         "coefficient_refit": False,
     }
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    (
+        lambda raw: raw["population"].update({"hash_algorithm": "md5"}),
+        lambda raw: raw["scenario_levels"].update({"alpha_held_fixed": False}),
+        lambda raw: raw["primary_scenarios"][0].update({"price_change": -0.09}),
+        lambda raw: raw["opportunity_robustness"]["contexts"][1].update({"delivery_shift_days": -4}),
+        lambda raw: raw["delivery_uncertainty"].update({"delivery_shift_days": [-4, 0, 4]}),
+        lambda raw: raw["price_uncertainty"].update({"unlock_phase": "PHASE_5A"}),
+        lambda raw: raw["outputs"].update({"report": "outputs/reports/redirected.md"}),
+        lambda raw: raw["protected_inputs"].pop("phase4d_certification"),
+    ),
+)
+def test_nested_frozen_contract_drift_is_rejected(tmp_path: Path, mutation) -> None:
+    from sme_sim.simulation.experiment_config import (
+        Phase5ExperimentConfigError,
+        load_phase5_experiment_config,
+    )
+
+    raw = deepcopy(_raw())
+    mutation(raw)
+    path = tmp_path / "phase5.yaml"
+    path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    with pytest.raises(Phase5ExperimentConfigError, match="frozen|contract|path|protected"):
+        load_phase5_experiment_config(path)

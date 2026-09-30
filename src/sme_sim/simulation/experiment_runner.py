@@ -27,12 +27,14 @@ from sme_sim.simulation.experiment_config import (
     Phase5ExperimentConfig,
     load_phase5_experiment_config,
 )
+from sme_sim.simulation.engine_config import SimulationEngineConfig
 from sme_sim.simulation.experiment_population import (
     Phase5PopulationSelection,
     select_phase5_research_population,
 )
 from sme_sim.simulation.experiment_registry import (
     Phase5ExperimentDesignRegistry,
+    bind_protected_opportunity_alphas,
     build_experiment_design_registry,
 )
 from sme_sim.simulation.handoff import HandoffValidationError, validate_output_isolation
@@ -68,7 +70,10 @@ def verify_phase5_protected_inputs(
 
 
 def run_phase5a_design(
-    config: Phase5ExperimentConfig, repository_root: str | Path
+    config: Phase5ExperimentConfig,
+    repository_root: str | Path,
+    *,
+    engine_config: SimulationEngineConfig | None = None,
 ) -> Phase5ADesignResult:
     """Build the deterministic Phase 5A cohort, audit, and design report only."""
 
@@ -88,7 +93,10 @@ def run_phase5a_design(
         selection,
         source_artifact_sha256=before["initialization"],
     )
-    registry = build_experiment_design_registry(config)
+    alpha_bindings = bind_protected_opportunity_alphas(
+        config, root, engine_config=engine_config,
+    )
+    registry = build_experiment_design_registry(config, alpha_bindings)
     analysis = build_phase5_analysis_contract(config)
     provisional = Phase5ADesignResult(
         population=selection,
@@ -185,6 +193,16 @@ def render_phase5a_design_report(result: Phase5ADesignResult) -> str:
         f"Price uncertainty contains {len(result.registry.price_uncertainty)} future cells and remains locked pending Phase 5B.",
         "No Cartesian-product experiment registry is permitted.",
         "Each opportunity regime remains bound to its exact protected Phase 4B alpha; no alpha is rounded or recalibrated here.",
+        "",
+        "| Opportunity registry | Regime identity | Exact protected alpha | Provenance |",
+        "| --- | --- | ---: | --- |",
+    ])
+    for binding in result.registry.opportunity_alpha_bindings:
+        lines.append(
+            f"| {binding.opportunity_registry_id} | `{binding.regime_id}` | "
+            f"{binding.alpha:.16g} | {binding.provenance} |"
+        )
+    lines.extend([
         "",
         "## Seed and evidence-tier contract",
         "",

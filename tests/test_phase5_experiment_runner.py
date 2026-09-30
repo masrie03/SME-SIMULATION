@@ -34,6 +34,8 @@ def _source() -> pd.DataFrame:
 
 
 def _prepared(tmp_path: Path):
+    from phase4c_fixtures import synthetic_engine_config
+
     config = load_phase5_experiment_config(ROOT / "configs" / "phase5_experiment.yaml")
     source_path = tmp_path / config.population.source_path
     source_path.parent.mkdir(parents=True)
@@ -45,12 +47,12 @@ def _prepared(tmp_path: Path):
         if name != "initialization":
             path.write_text(f"protected-{name}\n", encoding="utf-8")
         protected[name] = ProtectedArtifactSpec(name, original.path, sha256(path.read_bytes()).hexdigest())
-    return replace(config, protected_inputs=protected)
+    return replace(config, protected_inputs=protected), synthetic_engine_config(tmp_path)
 
 
 def test_runner_builds_only_approved_design_artifacts(tmp_path: Path) -> None:
-    config = _prepared(tmp_path)
-    result = run_phase5a_design(config, tmp_path)
+    config, engine_config = _prepared(tmp_path)
+    result = run_phase5a_design(config, tmp_path, engine_config=engine_config)
     assert len(result.population.population) == 10_000
     assert result.protected_before == result.protected_after
     assert result.registry.execution_enabled is False
@@ -61,7 +63,8 @@ def test_runner_builds_only_approved_design_artifacts(tmp_path: Path) -> None:
 
 
 def test_report_states_evidence_boundary_and_deferred_phases(tmp_path: Path) -> None:
-    result = run_phase5a_design(_prepared(tmp_path), tmp_path)
+    config, engine_config = _prepared(tmp_path)
+    result = run_phase5a_design(config, tmp_path, engine_config=engine_config)
     report = render_phase5a_design_report(result)
     assert "not statistically representative of Malaysian SMEs or customers" in report
     assert "No Phase 5B price-sensitivity research was performed." in report
@@ -71,14 +74,14 @@ def test_report_states_evidence_boundary_and_deferred_phases(tmp_path: Path) -> 
 
 
 def test_runner_rejects_output_alias_to_protected_input(tmp_path: Path) -> None:
-    config = _prepared(tmp_path)
+    config, engine_config = _prepared(tmp_path)
     aliased = replace(config, outputs={**config.outputs, "population": config.population.source_path})
     with pytest.raises(Phase5DesignIntegrityError, match="aliases protected input"):
-        run_phase5a_design(aliased, tmp_path)
+        run_phase5a_design(aliased, tmp_path, engine_config=engine_config)
 
 
 def test_runner_detects_protected_input_mutation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    config = _prepared(tmp_path)
+    config, engine_config = _prepared(tmp_path)
     import sme_sim.simulation.experiment_runner as runner
 
     original = runner.atomic_write_text
@@ -90,7 +93,7 @@ def test_runner_detects_protected_input_mutation(tmp_path: Path, monkeypatch: py
 
     monkeypatch.setattr(runner, "atomic_write_text", mutate_then_write)
     with pytest.raises(Phase5DesignIntegrityError, match="protected input"):
-        run_phase5a_design(config, tmp_path)
+        run_phase5a_design(config, tmp_path, engine_config=engine_config)
 
 
 def test_runner_source_contains_no_simulation_execution_or_refit_calls() -> None:

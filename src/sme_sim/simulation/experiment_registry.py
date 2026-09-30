@@ -4,9 +4,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+from pathlib import Path
 from typing import Mapping
 
 from sme_sim.simulation.experiment_config import Phase5ExperimentConfig
+from sme_sim.simulation.engine_config import (
+    SimulationEngineConfig,
+    load_simulation_engine_config,
+)
+from sme_sim.simulation.handoff import load_and_validate_handoff
 
 
 class Phase5RegistryError(ValueError):
@@ -56,11 +62,21 @@ class PriceUncertaintyCell:
 
 
 @dataclass(frozen=True)
+class OpportunityAlphaBinding:
+    opportunity_registry_id: str
+    regime_id: str
+    alpha: float
+    provenance: str
+    handoff_sha256: str
+
+
+@dataclass(frozen=True)
 class Phase5ExperimentDesignRegistry:
     primary: tuple[PrimaryScenarioCell, ...]
     opportunity_robustness: tuple[OpportunityRobustnessCell, ...]
     delivery_uncertainty: tuple[DeliveryUncertaintyCell, ...]
     price_uncertainty: tuple[PriceUncertaintyCell, ...]
+    opportunity_alpha_bindings: tuple[OpportunityAlphaBinding, ...]
     price_uncertainty_locked: bool
     execution_enabled: bool
 
@@ -173,15 +189,66 @@ def require_executable_price_sensitivity(
 
 def build_experiment_design_registry(
     config: Phase5ExperimentConfig,
+    opportunity_alpha_bindings: tuple[OpportunityAlphaBinding, ...],
 ) -> Phase5ExperimentDesignRegistry:
+    expected_ids = (
+        config.primary_opportunity_regime, *config.opportunity_robustness_regimes,
+    )
+    if tuple(item.opportunity_registry_id for item in opportunity_alpha_bindings) != expected_ids:
+        raise Phase5RegistryError("opportunity alpha bindings must exactly cover the four approved regimes")
+    if any(
+        not math.isfinite(item.alpha)
+        or not item.regime_id
+        or item.provenance != "protected_phase4b_handoff"
+        or len(item.handoff_sha256) != 64
+        for item in opportunity_alpha_bindings
+    ):
+        raise Phase5RegistryError("opportunity alpha binding provenance is incomplete")
     return Phase5ExperimentDesignRegistry(
         primary=build_primary_scenario_registry(config),
         opportunity_robustness=build_opportunity_robustness_registry(config),
         delivery_uncertainty=build_delivery_uncertainty_registry(config),
         price_uncertainty=build_price_uncertainty_registry(config),
+        opportunity_alpha_bindings=opportunity_alpha_bindings,
         price_uncertainty_locked=True,
         execution_enabled=False,
     )
+
+
+def bind_protected_opportunity_alphas(
+    config: Phase5ExperimentConfig,
+    repository_root: str | Path,
+    *,
+    engine_config: SimulationEngineConfig | None = None,
+) -> tuple[OpportunityAlphaBinding, ...]:
+    """Resolve exact regime-specific alphas through the tested Phase 4C handoff."""
+
+    root = Path(repository_root).resolve()
+    supplied = engine_config is not None
+    if engine_config is None:
+        engine_path = Path(config.protected_inputs["phase4c_engine_config"].path)
+        if not engine_path.is_absolute():
+            engine_path = root / engine_path
+        engine_config = load_simulation_engine_config(engine_path)
+    handoff_spec = engine_config.protected_inputs.get("handoff_manifest")
+    if handoff_spec is None:
+        raise Phase5RegistryError("engine configuration lacks protected handoff provenance")
+    if not supplied and handoff_spec.sha256 != config.protected_inputs["handoff_manifest"].sha256:
+        raise Phase5RegistryError("Phase 5A and engine handoff hashes differ")
+    registry_ids = (config.primary_opportunity_regime, *config.opportunity_robustness_regimes)
+    bindings: list[OpportunityAlphaBinding] = []
+    for registry_id in registry_ids:
+        bound = load_and_validate_handoff(engine_config, root, registry_id)
+        bindings.append(OpportunityAlphaBinding(
+            opportunity_registry_id=bound.opportunity_regime.member_id,
+            regime_id=bound.opportunity_regime.regime_id,
+            alpha=bound.opportunity_regime.alpha,
+            provenance="protected_phase4b_handoff",
+            handoff_sha256=handoff_spec.sha256,
+        ))
+    if len({item.regime_id for item in bindings}) != len(registry_ids):
+        raise Phase5RegistryError("opportunity regime bindings must be one-to-one")
+    return tuple(bindings)
 
 
 def _mapping(value: object, name: str) -> Mapping[str, object]:

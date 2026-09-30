@@ -75,9 +75,24 @@ def test_price_uncertainty_shape_exists_but_is_locked_pending_phase5b() -> None:
 
 
 def test_no_cartesian_product_or_execution_path_is_created() -> None:
-    from sme_sim.simulation.experiment_registry import build_experiment_design_registry
+    from sme_sim.simulation.experiment_registry import (
+        OpportunityAlphaBinding,
+        build_experiment_design_registry,
+    )
 
-    registry = build_experiment_design_registry(_config())
+    bindings = tuple(
+        OpportunityAlphaBinding(
+            opportunity_registry_id=registry_id,
+            regime_id=f"regime-{registry_id}",
+            alpha=-6.0,
+            provenance="protected_phase4b_handoff",
+            handoff_sha256="a" * 64,
+        )
+        for registry_id in (
+            "shifted_c7_m30", "shifted_c14_m60", "periodic_c7_i30", "periodic_c14_i60"
+        )
+    )
+    registry = build_experiment_design_registry(_config(), bindings)
     assert len(registry.primary) == 13
     assert len(registry.opportunity_robustness) == 12
     assert len(registry.delivery_uncertainty) == 24
@@ -85,3 +100,22 @@ def test_no_cartesian_product_or_execution_path_is_created() -> None:
     assert registry.price_uncertainty_locked is True
     assert registry.execution_enabled is False
     assert not hasattr(registry, "cartesian_product")
+    assert registry.opportunity_alpha_bindings == bindings
+
+
+def test_exact_protected_handoff_alpha_bindings_are_materialized(tmp_path) -> None:
+    from phase4c_fixtures import synthetic_engine_config
+    from sme_sim.simulation.experiment_registry import bind_protected_opportunity_alphas
+
+    engine_config = synthetic_engine_config(tmp_path)
+    bindings = bind_protected_opportunity_alphas(
+        _config(), tmp_path, engine_config=engine_config,
+    )
+    assert [item.opportunity_registry_id for item in bindings] == [
+        "shifted_c7_m30", "shifted_c14_m60", "periodic_c7_i30", "periodic_c14_i60",
+    ]
+    assert [item.alpha for item in bindings] == [
+        -6.3231201171875, -5.6016845703125, -6.3170166015625, -5.6114501953125,
+    ]
+    assert all(len(item.regime_id) == 64 for item in bindings)
+    assert all(item.provenance == "protected_phase4b_handoff" for item in bindings)

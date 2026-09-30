@@ -172,10 +172,111 @@ def _validate(config: Phase5ExperimentConfig) -> None:
         raise Phase5ExperimentConfigError("Phase 5A phase boundaries are frozen")
     if set(config.outputs) != {"population", "population_audit", "report"}:
         raise Phase5ExperimentConfigError("Phase 5A output schema is frozen")
+    _validate_frozen_raw_contract(config)
     protected_paths = {Path(item.path).resolve() for item in config.protected_inputs.values()}
     output_paths = [Path(path).resolve() for path in config.outputs.values()]
     if len(output_paths) != len(set(output_paths)) or protected_paths.intersection(output_paths):
         raise Phase5ExperimentConfigError("output aliases protected input")
+
+
+def _validate_frozen_raw_contract(config: Phase5ExperimentConfig) -> None:
+    """Reject cardinality-preserving drift in the researcher-approved design."""
+
+    raw = config.raw
+    population = _mapping(raw["population"], "population")
+    expected_population_policy = {
+        "hash_algorithm": "sha256",
+        "identity_separator_hex": "00",
+        "allocation": "largest_remainder_deterministic",
+        "representativeness_claim": "prohibited",
+    }
+    if any(population.get(key) != value for key, value in expected_population_policy.items()):
+        raise Phase5ExperimentConfigError("population policy differs from the frozen contract")
+
+    opportunity = _mapping(raw["opportunity"], "opportunity")
+    _exact(opportunity, {
+        "primary_regime", "robustness_regimes", "alpha_source", "recalibration_permitted",
+    }, "opportunity")
+    if opportunity.get("alpha_source") != "protected_phase4b_handoff_exact_regime_binding" or opportunity.get("recalibration_permitted") is not False:
+        raise Phase5ExperimentConfigError("opportunity policy differs from the frozen contract")
+
+    delivery = _mapping(raw["delivery_sensitivity"], "delivery_sensitivity")
+    _exact(delivery, {"primary", "entries", "weights_permitted", "ranking_permitted"}, "delivery_sensitivity")
+    if delivery.get("weights_permitted") is not False or delivery.get("ranking_permitted") is not False:
+        raise Phase5ExperimentConfigError("delivery sensitivity policy differs from the frozen contract")
+
+    scenario_levels = _mapping(raw["scenario_levels"], "scenario_levels")
+    expected_levels = {
+        "price_changes": [-0.10, -0.05, 0.00, 0.05, 0.10],
+        "price_transformation": "log1p_proportional_change",
+        "delivery_shift_days": [-5, -2, 0, 2, 5],
+        "delivery_interpretation": "negative_improved_positive_worse",
+        "alpha_held_fixed": True,
+        "delivery_invalid_duration_policy": "reject_resample_never_clamp",
+    }
+    if dict(scenario_levels) != expected_levels:
+        raise Phase5ExperimentConfigError("scenario-level contract is frozen")
+
+    expected_primary = [
+        {"scenario_id": "P-10_D0", "price_change": -0.10, "delivery_shift_days": 0, "role": "PRICE_MAIN_EFFECT"},
+        {"scenario_id": "P-5_D0", "price_change": -0.05, "delivery_shift_days": 0, "role": "PRICE_MAIN_EFFECT"},
+        {"scenario_id": "P0_D0", "price_change": 0.00, "delivery_shift_days": 0, "role": "SHARED_BASELINE"},
+        {"scenario_id": "P+5_D0", "price_change": 0.05, "delivery_shift_days": 0, "role": "PRICE_MAIN_EFFECT"},
+        {"scenario_id": "P+10_D0", "price_change": 0.10, "delivery_shift_days": 0, "role": "PRICE_MAIN_EFFECT"},
+        {"scenario_id": "P0_D-5", "price_change": 0.00, "delivery_shift_days": -5, "role": "DELIVERY_MAIN_EFFECT"},
+        {"scenario_id": "P0_D-2", "price_change": 0.00, "delivery_shift_days": -2, "role": "DELIVERY_MAIN_EFFECT"},
+        {"scenario_id": "P0_D+2", "price_change": 0.00, "delivery_shift_days": 2, "role": "DELIVERY_MAIN_EFFECT"},
+        {"scenario_id": "P0_D+5", "price_change": 0.00, "delivery_shift_days": 5, "role": "DELIVERY_MAIN_EFFECT"},
+        {"scenario_id": "P-10_D-5", "price_change": -0.10, "delivery_shift_days": -5, "role": "INTERACTION_CORNER"},
+        {"scenario_id": "P-10_D+5", "price_change": -0.10, "delivery_shift_days": 5, "role": "INTERACTION_CORNER"},
+        {"scenario_id": "P+10_D-5", "price_change": 0.10, "delivery_shift_days": -5, "role": "INTERACTION_CORNER"},
+        {"scenario_id": "P+10_D+5", "price_change": 0.10, "delivery_shift_days": 5, "role": "INTERACTION_CORNER"},
+    ]
+    if raw["primary_scenarios"] != expected_primary:
+        raise Phase5ExperimentConfigError("primary scenario contract is frozen")
+
+    expected_opportunity = {
+        "contexts": [
+            {"context_id": "BASELINE", "price_change": 0.00, "delivery_shift_days": 0},
+            {"context_id": "FAVORABLE", "price_change": -0.10, "delivery_shift_days": -5},
+            {"context_id": "ADVERSE", "price_change": 0.10, "delivery_shift_days": 5},
+        ],
+        "include_primary_regime": True,
+        "expected_cells": 12,
+    }
+    if raw["opportunity_robustness"] != expected_opportunity:
+        raise Phase5ExperimentConfigError("opportunity robustness contract is frozen")
+    if raw["delivery_uncertainty"] != {
+        "price_change": 0.00, "delivery_shift_days": [-5, 0, 5], "expected_cells": 24,
+    }:
+        raise Phase5ExperimentConfigError("delivery uncertainty contract is frozen")
+    if raw["price_uncertainty"] != {
+        "locked": True, "unlock_phase": "PHASE_5B",
+        "sensitivity_levels": ["low", "central", "high"],
+        "price_changes": [-0.10, 0.00, 0.10],
+        "delivery_shift_days": 0, "expected_future_cells": 9,
+    }:
+        raise Phase5ExperimentConfigError("price uncertainty contract is frozen")
+
+    expected_protected = {
+        "initialization": ("data/processed/olist_simulation_initialization.csv", "eecd96b9814d9610083ae6055fe9ebcc90b80d3c7f246e71f87ad67f8a18a62f"),
+        "handoff_manifest": ("outputs/calibration/phase4b_handoff_manifest.json", "c2f56ecb3d8a4798b20f0c39dd2587fb5fc64dc7216651cc79a36db7018da1d0"),
+        "phase4b_config": ("configs/simulation_calibration.yaml", "9a43a7dd94791b5b9d30100a49bc1ec9094a00aa57686faf03f15400fd27341d"),
+        "phase4c_engine_config": ("configs/simulation_engine.yaml", "eba98a27ab1c557c3b3f198425eea9d01710db90d20b5403bdb06084c1afb566"),
+        "phase4d_config": ("configs/simulation_verification.yaml", "2a54b18788f99df4dd054b24d8223b837bf0a0b1083b61f150b7369d99817673"),
+        "phase4d_certification": ("outputs/verification/phase4d_certification.json", "f55647ec2f531200a3e78bfbb8c23c04ad9b7ffaf1a2c1c16664971fc520400c"),
+    }
+    observed_protected = {
+        name: (spec.path, spec.sha256) for name, spec in config.protected_inputs.items()
+    }
+    if observed_protected != expected_protected:
+        raise Phase5ExperimentConfigError("protected-input contract is frozen")
+    if dict(config.outputs) != {
+        "population": "data/processed/phase5_research_population.csv",
+        "population_audit": "outputs/experiments/phase5_population_audit.csv",
+        "report": "outputs/reports/phase5a_experiment_design.md",
+    }:
+        raise Phase5ExperimentConfigError("output paths differ from the frozen contract")
 
 
 def _protected(value: object) -> Mapping[str, ProtectedArtifactSpec]:
