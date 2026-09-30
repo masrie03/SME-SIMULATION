@@ -17,7 +17,7 @@ protected_inputs:
   phase5_config: {path: configs/phase5_experiment.yaml, sha256: ba2f5142374e40bba8df47363ea6bc05accda5d285434b58da2a0fc5103fd1c6}
   phase5b_evidence: {path: docs/evidence/phase5b_price_sensitivity_evidence.md, sha256: 864ebd7a3820c3dfce580a6fc6edb6d6d31a861b3acdfd3f12a9944582690b67}
   phase5c_config: {path: configs/phase5c_seed_stability.yaml, sha256: 3b1934ff329436f3376136ab4bd126e24523a2fd21ee447dd71775592fc739fa}
-  phase5c_decision: {path: outputs/experiments/phase5c/phase5c_decision.json, sha256: 3ce2fc0273f27e8430bfbece14b84c2be1bc239d03657300de2290299fcd266}
+  phase5c_decision: {path: outputs/experiments/phase5c/phase5c_decision.json, sha256: 3ce2fc0273f27e8430bfbefce14b84c2be1bc239d03657300de2290299fcd266}
   phase5c_runs: {path: outputs/experiments/phase5c/phase5c_runs.csv, sha256: 879c357c8eb4d4aa59af50ea892fe90d0db1e88fb99a1608bc1473401e1a1882}
   population: {path: data/processed/phase5_research_population.csv, sha256: 22dfbeed3e0c8b4fa864ab168c9c789f7db768247bdbdc54344da86a93bcbee9}
   engine_config: {path: configs/simulation_engine.yaml, sha256: eba98a27ab1c557c3b3f198425eea9d01710db90d20b5403bdb06084c1afb566}

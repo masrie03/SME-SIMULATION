@@ -16,7 +16,7 @@ from sme_sim.simulation.phase5d_analysis import (
 )
 from sme_sim.simulation.phase5c_runner import load_phase5c_config, prepare_phase5c_execution
 from sme_sim.simulation.phase5d_runner import (
-    _reuse_rows, _validate_completed_payload, load_phase5d_config,
+    _hashes, _reuse_rows, _validate_completed_payload, load_phase5d_config,
 )
 from pathlib import Path
 
@@ -125,4 +125,10 @@ def test_resume_rejects_partial_or_config_mismatched_payload():
     ):
         with pytest.raises(ValueError, match="completed Phase 5D"):
             _validate_completed_payload(mutation, "P-5_D0", 51001, "a" * 64)
+
+
+def test_all_phase5d_protected_hashes_match_before_execution():
+    config = load_phase5d_config("configs/phase5d_primary_experiments.yaml")
+    observed = _hashes(Path.cwd(), config["protected_inputs"])
+    assert set(observed) == set(config["protected_inputs"])
 
