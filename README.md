@@ -10,6 +10,10 @@ The project is **not a Malaysian sales prediction system**. A later phase will u
 
 ## Current status
 
+**Phase 5A — experimental-design contract and deterministic research population implemented.** The primary experiment population is a reproducible 10,000-customer subset of the protected 52,230-customer Phase 4B initialization cohort, stratified only by `history_state` and ranked with the frozen `phase5-research-population-v1` SHA-256 namespace. The configuration freezes the targeted 13-scenario primary design, opportunity and delivery robustness structures, candidate seeds `51001`–`51040`, CRN pairing, and canonical outcomes.
+
+Phase 5A is design infrastructure only. The cohort is proxy experiment infrastructure and is not statistically representative of Malaysian SMEs or customers. Nonzero price sensitivities remain unresolved and locked pending Phase 5B; no Phase 5C seed-stability experiment or Phase 5D scenario execution has occurred.
+
 **Phase 4D — research-grade engine verification and performance certification implemented.** Independent microtrace oracles, reconciliation, replay/RNG/CRN checks, cross-phase scheduling parity, failure injection, and protected-hash checks pass. The approved 10,000-agent single-seed runtime target is not met, and the 52,230-agent run is skipped under the approved pre-run safety rule because measured 25,000-agent evidence projects beyond the 15-minute ceiling. The resulting certification is `PASS_WITH_PERFORMANCE_LIMITATION`: correctness gates pass while the performance limitation remains explicit.
 
 Phase 4D technical benchmarks are not behavioural validation or Phase 5 scenario results. They do not select a preferred opportunity regime, a Phase 5 population, a nonzero price sensitivity, or a research seed registry.

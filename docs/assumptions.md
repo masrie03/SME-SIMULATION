@@ -151,3 +151,15 @@ No opportunity process or conditional baseline has been calibrated at Phase 4A c
 - The full 52,230-agent workload is not launched when the largest measured-cohort evidence strongly projects beyond the approved 900-second or 4-GiB abort ceiling. Such a safety skip is a performance limitation, not a semantic failure, and never authorizes silent downsampling.
 - Correctness Gates 1–5 determine scientific engine certification. A performance target miss with those gates green yields `PASS_WITH_PERFORMANCE_LIMITATION`, not `FAIL`.
 - Phase 4D does not recalibrate alpha, refit behaviour, introduce a nonzero production price sensitivity, rank opportunity regimes, select the Phase 5 population, or execute the Phase 5 scenario matrix.
+
+## Phase 5A experimental-design contract
+
+- The primary Phase 5 experiment population contains exactly 10,000 persistent customers selected from the protected 52,230-customer Phase 4B initialization cohort. It is a deterministic proxy experiment cohort, not a statistically representative Malaysian sample.
+- Allocation preserves the parent `first_purchase`/`returning` proportions by deterministic largest remainder. Within each state, selection uses SHA-256 over the frozen namespace `phase5-research-population-v1`, the history state, and `customer_unique_id`. Phase 4D benchmark subsets and their namespace are not reused.
+- Selection uses structural initialization information only. Future/post-T0 outcomes, response variables, opportunity counts, and behavioural predictions cannot enter selection.
+- The primary outcome is 52-week retention: the share of initial customers with at least one qualifying simulated repeat purchase. It is distinct from the Phase 4B 180-day calibration target and from opportunity-to-purchase conversion.
+- The primary targeted design has 13 unique price/delivery scenarios rather than a 25-cell factorial. Opportunity robustness has 12 targeted cells; delivery uncertainty has 24 targeted cells. No Cartesian product across all dimensions is permitted.
+- `shifted_c7_m30` is the primary opportunity regime. Each robustness regime remains bound to its own exact protected Phase 4B alpha; Phase 5A performs no recalibration.
+- The signed-days delivery registry remains an unweighted, unranked sensitivity set. The price registry includes approved `zero_reference` plus unresolved `low`, `central`, and `high` placeholders; nonzero price experiment execution is locked pending Phase 5B.
+- Candidate research seeds are `51001`–`51040` with CRN-compatible same-seed scenario pairing. Stability checkpoints at 5, 10, 20, 30, and 40 and the final 30-versus-40 decision remain deferred to Phase 5C.
+- Production experiment trace is `NONE`. Phase 5A does not execute simulations, aggregate research results, conduct Phase 5B price research, run Phase 5C stability experiments, or begin Phase 5D.

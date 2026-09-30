@@ -238,3 +238,19 @@ These generated, Git-ignored artifacts are technical certification evidence. The
 | `outputs/verification/phase4d_full_cohort.csv` | status, approved cohort/seed/regime, measurements or safety diagnostic | One approved full-cohort feasibility status; `SKIPPED_FOR_SAFETY` records a pre-run ceiling decision without downsampling. |
 | `outputs/verification/phase4d_certification.json` | Gates 1–6, overall/performance status, protected hashes, code/config identity, 10k summary, limitations | Machine-readable final certification. Performance cannot override a correctness failure and cannot alone turn green correctness gates into `FAIL`. |
 | `outputs/reports/olist_phase4d_engine_verification.md` | gate evidence, benchmark summaries, trace/full-cohort evidence, limitations, deferred decisions | Human-readable certification report. Projected 30-seed cost is explicitly not an observed batch. |
+
+## Phase 5A experiment-design artifacts
+
+These generated, Git-ignored artifacts define a reproducible experiment cohort and audit the frozen design. They contain no simulated outcomes or research scenario results.
+
+| Artifact / field | Definition |
+| --- | --- |
+| `data/processed/phase5_research_population.csv` | Exact 10,000-customer deterministic subset of the protected Phase 4B initialization cohort. It retains approved initialization fields and adds selection provenance only. |
+| `research_population_id` | Frozen identifier `phase5_research_population_v1`. |
+| `selection_namespace` | Frozen Phase 5 selection namespace `phase5-research-population-v1`, distinct from the Phase 4D benchmark namespace. |
+| `selection_hash` | SHA-256 ranking value derived from namespace, `history_state`, and persistent `customer_unique_id`, separated by null bytes. |
+| `selection_stratum_rank` | One-based deterministic rank within the customer's frozen history-state stratum. |
+| `selection_method` | `history_state_stratified_sha256`; no future/post-T0 outcome or response field enters selection. |
+| `selection_identity_field` | Persistent identity field `customer_unique_id`. |
+| `outputs/experiments/phase5_population_audit.csv` | Parent-versus-research composition, duplicate/membership/leakage checks, and selection/source hash provenance. It does not establish representativeness. |
+| `outputs/reports/phase5a_experiment_design.md` | Human-readable Phase 5A population, scenario, seed, metric, evidence-boundary, and deferred-decision audit. |
