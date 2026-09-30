@@ -1,0 +1,47 @@
+schema_version: 1
+phase: PHASE_5C_SEED_STABILITY
+execution_enabled: true
+
+source:
+  phase5_config: configs/phase5_experiment.yaml
+  phase5_config_sha256: ba2f5142374e40bba8df47363ea6bc05accda5d285434b58da2a0fc5103fd1c6
+  population: data/processed/phase5_research_population.csv
+  population_artifact_sha256: 22dfbeed3e0c8b4fa864ab168c9c789f7db768247bdbdc54344da86a93bcbee9
+  population_id: phase5_research_population_v1
+  population_count: 10000
+  population_identity_sha256: 2bd5945e9ea9f70a11bd9316060246689faaf63ea8736d11609af58518b81dfb
+  engine_config: configs/simulation_engine.yaml
+  engine_config_sha256: eba98a27ab1c557c3b3f198425eea9d01710db90d20b5403bdb06084c1afb566
+
+opportunity_registry_id: shifted_c7_m30
+delivery_sensitivity_id: central_refit
+price_sensitivity:
+  registry_id: central
+  theta_price: -2.5
+  provenance_class: literature_informed_assumption
+
+scenarios:
+  P0_D0: {price_change: 0.0, delivery_shift_days: 0.0}
+  P-10_D-5: {price_change: -0.10, delivery_shift_days: -5.0}
+  P+10_D+5: {price_change: 0.10, delivery_shift_days: 5.0}
+
+seeds: [51001, 51002, 51003, 51004, 51005, 51006, 51007, 51008, 51009, 51010, 51011, 51012, 51013, 51014, 51015, 51016, 51017, 51018, 51019, 51020, 51021, 51022, 51023, 51024, 51025, 51026, 51027, 51028, 51029, 51030, 51031, 51032, 51033, 51034, 51035, 51036, 51037, 51038, 51039, 51040]
+checkpoints: [5, 10, 20, 30, 40]
+absolute_tolerance: 0.001
+z_95: 1.96
+trace_level: NONE
+
+phase_boundaries:
+  phase5c_execution: true
+  phase5d_execution: false
+  phase5e_execution: false
+  alpha_calibration: false
+  behavioural_refit: false
+
+outputs:
+  run_directory: outputs/experiments/phase5c/runs
+  consolidated_runs: outputs/experiments/phase5c/phase5c_runs.csv
+  checkpoint_statistics: outputs/experiments/phase5c/phase5c_checkpoint_statistics.csv
+  secondary_statistics: outputs/experiments/phase5c/phase5c_secondary_statistics.csv
+  decision: outputs/experiments/phase5c/phase5c_decision.json
+  report: outputs/reports/phase5c_seed_stability.md

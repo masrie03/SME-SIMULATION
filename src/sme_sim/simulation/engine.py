@@ -22,6 +22,7 @@ from sme_sim.simulation.engine_rng import (
 )
 from sme_sim.simulation.event_queue import GlobalEventQueue
 from sme_sim.simulation.handoff import ValidatedSimulationHandoff
+from sme_sim.simulation.handoff import BoundPriceSensitivity
 from sme_sim.simulation.opportunity_scheduler import OpportunityScheduler
 from sme_sim.simulation.reporting import WeeklyAccumulator
 from sme_sim.simulation.results import SimulationDiagnostics, SimulationResult
@@ -70,6 +71,7 @@ def prepare_simulation_run(
     emit_final_states: bool = True,
     trace_level: TraceLevel | None = None,
     debug_agent_ids: tuple[str, ...] = (),
+    approved_price_sensitivity: BoundPriceSensitivity | None = None,
 ) -> PreparedSimulationRun:
     """Validate and freeze all inputs before any event is scheduled."""
 
@@ -86,11 +88,17 @@ def prepare_simulation_run(
         or initialization.regime_id != handoff.opportunity_regime.regime_id
     ):
         raise EngineContractError("initialization opportunity regime differs from handoff")
-    if scenario.price_sensitivity != handoff.price_sensitivity:
-        raise EngineContractError("price sensitivity differs from the protected handoff")
+    expected_price = approved_price_sensitivity or handoff.price_sensitivity
+    if scenario.price_sensitivity != expected_price:
+        message = (
+            "price sensitivity differs from the approved price sensitivity"
+            if approved_price_sensitivity is not None
+            else "price sensitivity differs from the protected handoff"
+        )
+        raise EngineContractError(message)
     if scenario.delivery_sensitivity != handoff.delivery_sensitivity:
         raise EngineContractError("delivery sensitivity differs from the protected handoff")
-    if scenario.price_sensitivity.theta_price != 0.0:
+    if scenario.price_sensitivity.theta_price != 0.0 and approved_price_sensitivity is None:
         raise EngineContractError("nonzero production price sensitivity is not approved")
     if not scenario.price_sensitivity.provenance.strip():
         raise EngineContractError("price sensitivity provenance is missing")
