@@ -103,7 +103,8 @@ def _reuse_rows(root: Path, config: Mapping[str, object], context: Phase5CExecut
 
 
 def _canonical_row(raw, price, delivery, context, source, path=None):
-    return {
+    retained = int(raw["retained_customer_count"])
+    result = {
         **{key: raw[key] for key in (
             "scenario_id", "seed", "retention_rate_52w", "retained_customer_count",
             "total_repeat_purchases", "purchases_per_customer", "opportunity_conversion_rate",
@@ -121,7 +122,20 @@ def _canonical_row(raw, price, delivery, context, source, path=None):
         "population_hash": context.validated.provenance.population_hash,
         "engine_config_sha256": context.validated.provenance.engine_config_sha256,
         "execution_source": source, "completion_status": "COMPLETE",
+        "mean_repeat_purchases_among_retained_customers": (
+            float(raw["total_repeat_purchases"]) / retained if retained else 0.0
+        ),
     }
+    delivery_fields = (
+        "realised_delivery_count", "pending_delivery_count_at_end",
+        "delivery_difference_valid_count", "delivery_difference_mean_days",
+        "delivery_difference_min_days", "delivery_difference_max_days",
+    )
+    available = all(field in raw for field in delivery_fields)
+    result["delivery_summary_available"] = available
+    for field in delivery_fields:
+        result[field] = raw.get(field)
+    return result
 
 
 def _execute_one(context, scenario, seed):
@@ -137,6 +151,12 @@ def _execute_one(context, scenario, seed):
         "opportunities_per_customer": m.realised_opportunity_count/m.initial_customer_count,
         "runtime_seconds": elapsed, "run_identity": result.run_identity,
         "trajectory_identity": result.trajectory_identity, "pairing_identity": result.pairing_identity,
+        "realised_delivery_count": m.realised_delivery_count,
+        "pending_delivery_count_at_end": m.pending_delivery_count_at_end,
+        "delivery_difference_valid_count": m.delivery_difference_valid_count,
+        "delivery_difference_mean_days": m.delivery_difference_mean_days,
+        "delivery_difference_min_days": m.delivery_difference_min_days,
+        "delivery_difference_max_days": m.delivery_difference_max_days,
     }
     price, delivery = {name:(p,d) for name,p,d in PRIMARY_SCENARIOS}[scenario]
     row = _canonical_row(raw, price, delivery, context, "phase5d_execution")
@@ -147,11 +167,18 @@ def _execute_one(context, scenario, seed):
 def _validate_completed_payload(payload, scenario: str, seed: int, config_sha256: str) -> None:
     try:
         row = payload["row"]; weekly = payload["weekly"]
+        required = {
+            "mean_repeat_purchases_among_retained_customers", "delivery_summary_available",
+            "realised_delivery_count", "pending_delivery_count_at_end",
+            "delivery_difference_valid_count", "delivery_difference_mean_days",
+            "delivery_difference_min_days", "delivery_difference_max_days",
+        }
         valid = (
             row["scenario_id"] == scenario and row["seed"] == seed
             and row["phase5d_config_sha256"] == config_sha256
             and row["completion_status"] == "COMPLETE"
             and isinstance(weekly, list) and len(weekly) == 52
+            and required.issubset(row)
         )
     except (KeyError, TypeError):
         valid = False
@@ -172,7 +199,14 @@ def run_phase5d(root: Path, config_path: Path) -> dict[str, object]:
             if (scenario,seed) in have: continue
             path=run_dir/f"{scenario}__{seed}.json"
             if path.exists():
-                payload=json.loads(path.read_text(encoding="utf-8")); _validate_completed_payload(payload,scenario,seed,config_digest); row=payload["row"]; weekly=payload["weekly"]
+                payload=json.loads(path.read_text(encoding="utf-8"))
+                try:
+                    _validate_completed_payload(payload,scenario,seed,config_digest)
+                    row=payload["row"]; weekly=payload["weekly"]
+                except ValueError:
+                    row,weekly=_execute_one(context,scenario,seed); row["phase5d_config_sha256"] = config_digest
+                    atomic_write_text(path,json.dumps({"row":row,"weekly":weekly},sort_keys=True,allow_nan=False,indent=2)+"\n")
+                    new_count+=1
             else:
                 try: row,weekly=_execute_one(context,scenario,seed)
                 except Exception as exc:

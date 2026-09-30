@@ -114,7 +114,15 @@ def test_real_phase5c_reuse_candidates_all_match_exact_prepared_identities():
 def test_resume_rejects_partial_or_config_mismatched_payload():
     payload = {
         "row": {"scenario_id": "P-5_D0", "seed": 51001,
-                "phase5d_config_sha256": "a" * 64, "completion_status": "COMPLETE"},
+                "phase5d_config_sha256": "a" * 64, "completion_status": "COMPLETE",
+                "mean_repeat_purchases_among_retained_customers": 1.2,
+                "delivery_summary_available": True,
+                "realised_delivery_count": 10,
+                "pending_delivery_count_at_end": 1,
+                "delivery_difference_valid_count": 10,
+                "delivery_difference_mean_days": 0.5,
+                "delivery_difference_min_days": -2.0,
+                "delivery_difference_max_days": 3.0},
         "weekly": [{"week_index": week} for week in range(52)],
     }
     _validate_completed_payload(payload, "P-5_D0", 51001, "a" * 64)
@@ -122,6 +130,7 @@ def test_resume_rejects_partial_or_config_mismatched_payload():
         {"row": {**payload["row"], "phase5d_config_sha256": "b" * 64}, "weekly": payload["weekly"]},
         {"row": {**payload["row"], "seed": 51002}, "weekly": payload["weekly"]},
         {"row": payload["row"]},
+        {"row": {k: v for k, v in payload["row"].items() if k != "delivery_difference_mean_days"}, "weekly": payload["weekly"]},
     ):
         with pytest.raises(ValueError, match="completed Phase 5D"):
             _validate_completed_payload(mutation, "P-5_D0", 51001, "a" * 64)

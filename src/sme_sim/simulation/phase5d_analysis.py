@@ -81,6 +81,16 @@ def summarize_scenarios(frame: pd.DataFrame) -> pd.DataFrame:
         }
         for metric in _METRICS[1:]:
             row[f"{metric}_mean"] = float(subset[metric].astype(float).mean())
+        if "mean_repeat_purchases_among_retained_customers" in subset:
+            row["mean_repeat_purchases_among_retained_customers_mean"] = float(
+                subset["mean_repeat_purchases_among_retained_customers"].astype(float).mean()
+            )
+        if "delivery_difference_mean_days" in subset:
+            available = subset["delivery_summary_available"].astype(bool)
+            row["delivery_summary_seed_count"] = int(available.sum())
+            row["delivery_difference_mean_days_mean"] = float(
+                subset.loc[available, "delivery_difference_mean_days"].astype(float).mean()
+            ) if available.any() else np.nan
         rows.append(row)
     return pd.DataFrame(rows)
 
