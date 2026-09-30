@@ -418,10 +418,6 @@ def _main() -> int:
     return 0
 
 
-if __name__ == "__main__":  # pragma: no cover
-    raise SystemExit(_main())
-
-
 def _verify_hashes(root: Path, protected: Mapping[str, tuple[str, str]]) -> dict[str, str]:
     observed: dict[str, str] = {}
     for name, (relative, expected) in protected.items():
@@ -542,4 +538,8 @@ def _validate_persisted_row(
     missing = [field for field in _METRIC_FIELDS if field not in row]
     if missing:
         raise ValueError(f"persisted run missing fields: {missing}")
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(_main())
 

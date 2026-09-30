@@ -207,3 +207,8 @@ def test_run_phase5c_can_use_injected_engine_without_executing_real_simulation(t
     assert decision["total_simulator_runs"] == 90
     assert "Phase 5C" in (tmp_path / "report.md").read_text(encoding="utf-8")
 
+
+def test_cli_entrypoint_runs_only_after_all_helpers_are_defined():
+    source = Path("src/sme_sim/simulation/phase5c_runner.py").read_text(encoding="utf-8")
+    assert source.rfind('if __name__ == "__main__"') > source.rfind("\ndef ")
+
