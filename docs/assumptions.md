@@ -163,3 +163,12 @@ No opportunity process or conditional baseline has been calibrated at Phase 4A c
 - The signed-days delivery registry remains an unweighted, unranked sensitivity set. The price registry includes approved `zero_reference` plus unresolved `low`, `central`, and `high` placeholders; nonzero price experiment execution is locked pending Phase 5B.
 - Candidate research seeds are `51001`–`51040` with CRN-compatible same-seed scenario pairing. Stability checkpoints at 5, 10, 20, 30, and 40 and the final 30-versus-40 decision remain deferred to Phase 5C.
 - Production experiment trace is `NONE`. Phase 5A does not execute simulations, aggregate research results, conduct Phase 5B price research, run Phase 5C stability experiments, or begin Phase 5D.
+
+## Phase 5B price-sensitivity evidence decision
+
+- Direct numerical transfer from the reviewed literature is not treated as defensible; bounded transfer is represented through discrete scenario assumptions only.
+- The registry is `zero_reference=0.0`, `low=-1.0`, `central=-2.5`, and `high=-4.0`. Only low/central/high form the price-uncertainty set; `zero_reference` is a separate ablation.
+- Low, central, and high use the exact provenance class `literature_informed_assumption`. They are not Malaysian coefficients, Olist estimates, confidence bounds, posterior estimates, calibrated coefficients, or probabilities.
+- The later Tier 1 primary binding is `central`. The price-uncertainty structure is exactly nine unexecuted cells: low/central/high crossed with -10%, 0%, and +10%, at zero delivery shift and the primary opportunity regime.
+- Price exposure is `log(1 + proportional_price_change)`. `theta_price` is a conditional-log-odds slope with respect to log relative price inside the simulation, not an ordinary sales elasticity. Alpha is held fixed across price changes.
+- No weights, distributions, interpolation, or random sampling are attached to the price assumptions. Phase 5B performs no scenario execution, alpha calibration, behavioural refit, Phase 5C stability run, Phase 5D primary run, or Phase 5E robustness run.

@@ -10,9 +10,13 @@ The project is **not a Malaysian sales prediction system**. A later phase will u
 
 ## Current status
 
+**Phase 5B — price-sensitivity evidence decision implemented.** Direct numerical transfer was judged not defensible; bounded transfer was judged defensible. The resolved registry contains the separate zero-effect ablation and literature-informed assumptions `low=-1.0`, `central=-2.5`, and `high=-4.0`. `central` is the later Tier 1 binding, and the nine-cell low/central/high × {-10%, 0%, +10%} price-uncertainty registry is unlocked as metadata only.
+
+These values are scenario assumptions, not Malaysian estimates, Olist coefficients, confidence bounds, probabilities, or calibrated coefficients. No price scenario, seed-stability run, primary experiment, or robustness experiment has been executed; Phase 5C, 5D, and 5E remain disabled.
+
 **Phase 5A — experimental-design contract and deterministic research population implemented.** The primary experiment population is a reproducible 10,000-customer subset of the protected 52,230-customer Phase 4B initialization cohort, stratified only by `history_state` and ranked with the frozen `phase5-research-population-v1` SHA-256 namespace. The configuration freezes the targeted 13-scenario primary design, opportunity and delivery robustness structures, candidate seeds `51001`–`51040`, CRN pairing, and canonical outcomes.
 
-Phase 5A is design infrastructure only. The cohort is proxy experiment infrastructure and is not statistically representative of Malaysian SMEs or customers. Nonzero price sensitivities remain unresolved and locked pending Phase 5B; no Phase 5C seed-stability experiment or Phase 5D scenario execution has occurred.
+Phase 5A is design infrastructure only. The cohort is proxy experiment infrastructure and is not statistically representative of Malaysian SMEs or customers. Its population and 13-scenario design remain unchanged by Phase 5B.
 
 **Phase 4D — research-grade engine verification and performance certification implemented.** Independent microtrace oracles, reconciliation, replay/RNG/CRN checks, cross-phase scheduling parity, failure injection, and protected-hash checks pass. The approved 10,000-agent single-seed runtime target is not met, and the 52,230-agent run is skipped under the approved pre-run safety rule because measured 25,000-agent evidence projects beyond the 15-minute ceiling. The resulting certification is `PASS_WITH_PERFORMANCE_LIMITATION`: correctness gates pass while the performance limitation remains explicit.
 
