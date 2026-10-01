@@ -172,7 +172,7 @@ def summarize_paired(paired: pd.DataFrame, cells: pd.DataFrame, component: str) 
         if len(values) != len(SEEDS) or group["seed"].nunique() != len(SEEDS):
             raise ValueError("paired summary requires exactly 30 matched seeds")
         stats = _stats(values)
-        rows.append({
+        row: dict[str, object] = {
             "component": component, "analytical_cell_id": cell_id,
             "reference_cell_id": str(group["reference_cell_id"].iloc[0]),
             "n_pairs": stats.pop("n"),
@@ -180,7 +180,18 @@ def summarize_paired(paired: pd.DataFrame, cells: pd.DataFrame, component: str) 
             "count_positive": int((values > 0).sum()),
             "count_zero": int((values == 0).sum()),
             "count_negative": int((values < 0).sum()),
-        })
+        }
+        for label, field in (
+            ("purchases_per_customer", "delta_purchases_per_customer"),
+            ("opportunity_conversion_rate", "delta_opportunity_conversion_rate"),
+        ):
+            secondary = _stats(group[field])
+            secondary.pop("n")
+            row.update({
+                f"{label}_difference_{key}": value
+                for key, value in secondary.items()
+            })
+        rows.append(row)
     return pd.DataFrame(rows)
 
 

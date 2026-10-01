@@ -95,6 +95,14 @@ def test_component_matrix_pairing_and_summaries_are_exact(
     assert len(paired) == expected_contrasts
     paired_summary = summarize_paired(paired, cells, component)
     assert len(paired_summary) == expected_contrasts // 30
+    assert {
+        "purchases_per_customer_difference_mean",
+        "purchases_per_customer_difference_sd",
+        "purchases_per_customer_difference_mcse",
+        "opportunity_conversion_rate_difference_mean",
+        "opportunity_conversion_rate_difference_sd",
+        "opportunity_conversion_rate_difference_mcse",
+    } <= set(paired_summary)
     assert (
         paired_summary.count_positive
         + paired_summary.count_zero

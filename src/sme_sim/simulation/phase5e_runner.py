@@ -556,6 +556,7 @@ def _write_checkpoint_manifest(
         "analytical_reuse_row_count": len(reuse_manifest),
         "unique_reused_underlying_executions": len({row["source_run_identity"] for row in reuse_manifest}),
         "new_simulator_run_count": int((all_frames.get("execution_source", pd.Series(dtype=str)) == "phase5e_execution").sum()),
+        "physical_simulator_invocation_count": int((all_frames.get("execution_source", pd.Series(dtype=str)) == "phase5e_execution").sum()),
         "physical_simulator_invocation_count_this_command": new_invocations,
         "rejected_reuse_count": len(rejected),
         "rejected_reuse": rejected,
@@ -621,7 +622,7 @@ This report presents separate predeclared price-sensitivity, delivery-sensitivit
 
 ## Price-sensitivity uncertainty
 
-The Phase 5D price direction persisted across LOW, CENTRAL, and HIGH assumptions: **{price_direction}**. Magnitudes remain conditional on the discrete literature-informed scenario assumptions; no weights or probabilities attach to them.
+The Phase 5D price direction persisted across LOW, CENTRAL, and HIGH assumptions: **{'YES' if price_direction else 'NO'}**. Magnitudes remain conditional on the discrete literature-informed scenario assumptions; no weights or probabilities attach to them.
 
 {_table(summaries['price_uncertainty'])}
 
@@ -631,7 +632,7 @@ The Phase 5D price direction persisted across LOW, CENTRAL, and HIGH assumptions
 
 ## Delivery-sensitivity uncertainty
 
-The Phase 5D exact retention-null pattern persisted across every tested signed-days entry and ±5-day shift: **{delivery_exact_null}**. These entries form a finite evidence set, not a distribution.
+The Phase 5D exact retention-null pattern persisted across every tested signed-days entry and ±5-day shift: **{'YES' if delivery_exact_null else 'NO'}**. These entries form a finite evidence set, not a distribution.
 
 {_table(summaries['delivery_uncertainty'])}
 
@@ -641,7 +642,7 @@ The Phase 5D exact retention-null pattern persisted across every tested signed-d
 
 ## Opportunity-process robustness
 
-The two selected scenario contrasts retained the same direction across all four separately calibrated opportunity regimes: **{opportunity_consistent}**. Raw levels are conditional on each regime's own opportunity process and protected alpha; regimes are not ranked.
+The two selected scenario contrasts retained the same direction across all four separately calibrated opportunity regimes: **{'YES' if opportunity_consistent else 'NO'}**. Raw levels are conditional on each regime's own opportunity process and protected alpha; regimes are not ranked.
 
 {_table(summaries['opportunity_robustness'])}
 
