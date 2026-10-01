@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 
 import pandas as pd
 import pytest
+import sme_sim.simulation.phase5f_synthesis as synthesis
 
 from sme_sim.simulation.phase5f_synthesis import (
     ALLOWED_FINDING_STATUSES,
@@ -168,3 +170,33 @@ def test_reconciliation_fails_closed_on_any_phase5d_central_row_mismatch():
     ] += 0.0001
     with pytest.raises(ValueError, match="Phase 5D.*Phase 5E|reconciliation"):
         reconcile_phase5_evidence(ROOT, config, overrides={"phase5e_price_runs": price})
+
+
+def test_reconciliation_rejects_matching_behavior_with_wrong_parameter_binding():
+    config = load_phase5f_config(CONFIG)
+    phase5d = pd.read_csv(ROOT / config["inputs"]["phase5d_runs"])
+    phase5d["theta_price_value"] = -1.0
+    with pytest.raises(ValueError, match="parameter binding"):
+        reconcile_phase5_evidence(ROOT, config, overrides={"phase5d_runs": phase5d})
+
+
+def test_output_isolation_rejects_protected_path_and_existing_hardlink(tmp_path: Path):
+    config = copy.deepcopy(load_phase5f_config(CONFIG))
+    config["outputs"]["canonical_results"] = config["protected_inputs"]["phase5d_runs"]["path"]
+    with pytest.raises(ValueError, match="aliases protected input"):
+        synthesis.validate_output_isolation(ROOT, config)
+
+    protected = tmp_path / "protected.csv"
+    protected.write_text("protected\n", encoding="utf-8")
+    alias = tmp_path / "alias.csv"
+    try:
+        alias.hardlink_to(protected)
+    except OSError:
+        pytest.skip("hard links unavailable on this filesystem")
+    config = copy.deepcopy(load_phase5f_config(CONFIG))
+    config["protected_inputs"] = {
+        "fixture": {"path": str(protected), "sha256": "unused"}
+    }
+    config["outputs"] = {"canonical_results": str(alias)}
+    with pytest.raises(ValueError, match="hard-link aliases protected input"):
+        synthesis.validate_output_isolation(ROOT, config)

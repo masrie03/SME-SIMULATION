@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import subprocess
 from typing import Mapping
@@ -74,6 +75,42 @@ def _protected_hashes(root: Path, config: Mapping[str, object]) -> dict[str, str
             raise ValueError(f"protected input hash mismatch: {name}")
         observed[name] = digest
     return observed
+
+
+def validate_output_isolation(
+    root: Path,
+    config: Mapping[str, object],
+    output_paths: Mapping[str, Path] | None = None,
+) -> None:
+    """Reject path and inode aliasing before any synthesis output is written."""
+
+    root = root.resolve()
+    protected = {
+        name: _resolve(root, spec["path"])
+        for name, spec in config["protected_inputs"].items()
+    }
+    outputs = (
+        {name: _resolve(root, value) for name, value in config["outputs"].items()}
+        if output_paths is None else {name: Path(path).resolve() for name, path in output_paths.items()}
+    )
+    resolved_values = list(outputs.values())
+    if len(set(resolved_values)) != len(resolved_values):
+        raise ValueError("Phase 5F output paths are not unique")
+    for output_name, output_path in outputs.items():
+        for protected_name, protected_path in protected.items():
+            if output_path == protected_path:
+                raise ValueError(
+                    f"output {output_name} aliases protected input {protected_name}"
+                )
+            if output_path.exists() and protected_path.exists():
+                try:
+                    same_file = os.path.samefile(output_path, protected_path)
+                except OSError:
+                    same_file = False
+                if same_file:
+                    raise ValueError(
+                        f"output {output_name} hard-link aliases protected input {protected_name}"
+                    )
 
 
 def _read_csv(
@@ -170,6 +207,37 @@ def reconcile_phase5_evidence(
         raise ValueError("Phase 5D/5E manifest reconciliation failed")
     if phase4d.get("certification_status") != "PASS_WITH_PERFORMANCE_LIMITATION":
         raise ValueError("Phase 4D certification status changed")
+    for name, manifest in {
+        "Phase 5C": c_decision,
+        "Phase 5D": d_manifest,
+        "Phase 5E": e_manifest,
+    }.items():
+        if manifest.get("protected_hashes_before") != manifest.get("protected_hashes_after"):
+            raise ValueError(f"{name} protected-hash evidence does not reconcile")
+        if manifest.get("failure_count", 0) != 0:
+            raise ValueError(f"{name} contains failed execution evidence")
+
+    expected_c_binding = {
+        "theta_price_id": {"central"},
+        "theta_price": {-2.5},
+        "price_provenance": {"literature_informed_assumption"},
+        "delivery_sensitivity_id": {"central_refit"},
+        "opportunity_registry_id": {"shifted_c7_m30"},
+    }
+    expected_d_binding = {
+        "theta_price_id": {"central"},
+        "theta_price_value": {-2.5},
+        "price_provenance": {"literature_informed_assumption"},
+        "delivery_sensitivity_id": {"central_refit"},
+        "opportunity_regime_id": {"shifted_c7_m30"},
+    }
+    for name, frame, expected in (
+        ("Phase 5C", c_runs, expected_c_binding),
+        ("Phase 5D", d_runs, expected_d_binding),
+    ):
+        for field, values in expected.items():
+            if set(frame[field]) != values:
+                raise ValueError(f"{name} parameter binding mismatch: {field}")
 
     c_to_d = d_runs[d_runs["scenario_id"].isin(set(c_runs["scenario_id"]))]
     _assert_equal_rows(
@@ -224,6 +292,21 @@ def reconcile_phase5_evidence(
         raise ValueError("Phase 5E delivery registry changed")
     if set(e_opportunity_runs["opportunity_regime_id"]) != set(config["opportunity_registry_ids"]):
         raise ValueError("Phase 5E opportunity registry changed")
+    if set(e_price_runs["delivery_sensitivity_id"]) != {"central_refit"} or set(
+        e_price_runs["opportunity_regime_id"]
+    ) != {"shifted_c7_m30"}:
+        raise ValueError("Phase 5E price component parameter binding mismatch")
+    if set(e_delivery_runs["theta_price_id"]) != {"central"} or set(
+        e_delivery_runs["theta_price_value"].astype(float)
+    ) != {-2.5} or set(e_delivery_runs["opportunity_regime_id"]) != {"shifted_c7_m30"}:
+        raise ValueError("Phase 5E delivery component parameter binding mismatch")
+    if set(e_opportunity_runs["theta_price_id"]) != {"central"} or set(
+        e_opportunity_runs["theta_price_value"].astype(float)
+    ) != {-2.5} or set(e_opportunity_runs["delivery_sensitivity_id"]) != {"central_refit"}:
+        raise ValueError("Phase 5E opportunity component parameter binding mismatch")
+    alpha_counts = e_opportunity_runs.groupby("opportunity_regime_id")["alpha_value"].nunique()
+    if not alpha_counts.eq(1).all() or len(alpha_counts) != 4:
+        raise ValueError("Phase 5E opportunity alpha binding mismatch")
 
     checks = {
         "phase5c_baseline_matches_phase5d": True,
@@ -492,11 +575,11 @@ def run_phase5f(
 ) -> dict[str, object]:
     root = root.resolve()
     config = load_phase5f_config(config_path)
+    paths = _output_paths(root, config, output_root)
+    validate_output_isolation(root, config, paths)
     before = _protected_hashes(root, config)
     evidence = reconcile_phase5_evidence(root, config)
     tables = build_phase5f_tables(evidence, config)
-    paths = _output_paths(root, config, output_root)
-
     for name, frame in tables.items():
         atomic_write_dataframe_csv(paths[name], frame)
     report = _report(evidence, tables)
