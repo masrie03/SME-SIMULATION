@@ -111,6 +111,7 @@ def prepare_phase5e_contexts(
         root / engine_config.protected_inputs["delivery_reference"].path
     )
     contexts: dict[tuple[str, str], Phase5EExecutionContext] = {}
+    initialization_by_regime: dict[str, InitializedPopulation] = {}
     for regime, delivery_id in sorted(set(zip(
         cells["opportunity_regime_id"].astype(str),
         cells["delivery_sensitivity_id"].astype(str),
@@ -123,11 +124,14 @@ def prepare_phase5e_contexts(
             cohort_identity_hash=validated.provenance.population_hash,
             population_count=len(validated.population),
         )
-        population = validated.population.copy(deep=True)
-        population["cohort_identity_hash"] = validated.provenance.population_hash
-        initialization = initialize_population(
-            population, subset_handoff, subset_handoff.opportunity_regime,
-        )
+        initialization = initialization_by_regime.get(regime)
+        if initialization is None:
+            population = validated.population.copy(deep=True)
+            population["cohort_identity_hash"] = validated.provenance.population_hash
+            initialization = initialize_population(
+                population, subset_handoff, subset_handoff.opportunity_regime,
+            )
+            initialization_by_regime[regime] = initialization
         contexts[(regime, delivery_id)] = Phase5EExecutionContext(
             engine_config, subset_handoff, initialization, delivery_reference,
             validated.provenance.population_hash,
