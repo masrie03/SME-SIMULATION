@@ -223,3 +223,46 @@ def test_full_trace_contains_decision_inputs_and_delivery_linkage() -> None:
         "originating_purchase_id", "originating_purchase_time",
         "signed_delivery_difference_days",
     }.issubset(delivery_fields)
+
+
+def test_validation_instrumentation_is_behaviourally_neutral() -> None:
+    from sme_sim.simulation.engine import prepare_simulation_run, run_simulation
+
+    baseline_prepared = _prepared(seed=29, trace_level=TraceLevel.NONE)
+    reference = pd.DataFrame(
+        [
+            {
+                "source_order_id": row.source_order_id,
+                "estimated_duration_days": row.estimated_duration_days,
+                "signed_deviation_days": row.signed_deviation_days,
+                "actual_duration_days": row.actual_duration_days,
+            }
+            for row in baseline_prepared.delivery_reference
+        ]
+    )
+    instrumented_prepared = prepare_simulation_run(
+        config=baseline_prepared.config,
+        handoff=baseline_prepared.handoff,
+        initialization=baseline_prepared.initialization,
+        delivery_reference=reference,
+        scenario=baseline_prepared.scenario,
+        master_seed=baseline_prepared.master_seed,
+        emit_final_states=True,
+        trace_level=TraceLevel.NONE,
+        validation_horizon_days=180.0,
+    )
+
+    baseline = run_simulation(baseline_prepared)
+    instrumented = run_simulation(instrumented_prepared)
+
+    assert instrumented.trajectory_identity == baseline.trajectory_identity
+    assert instrumented.pairing_identity == baseline.pairing_identity
+    assert instrumented.run_metrics == baseline.run_metrics
+    assert instrumented.weekly_metrics == baseline.weekly_metrics
+    assert instrumented.final_states == baseline.final_states
+    assert baseline.validation_records is None
+    assert instrumented.validation_records is not None
+    assert len(instrumented.validation_records) == 3
+    assert {row.initial_history_state for row in instrumented.validation_records} == {
+        "first_purchase", "returning"
+    }

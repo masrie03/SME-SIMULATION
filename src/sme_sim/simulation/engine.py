@@ -25,7 +25,11 @@ from sme_sim.simulation.handoff import ValidatedSimulationHandoff
 from sme_sim.simulation.handoff import BoundPriceSensitivity
 from sme_sim.simulation.opportunity_scheduler import OpportunityScheduler
 from sme_sim.simulation.reporting import WeeklyAccumulator
-from sme_sim.simulation.results import SimulationDiagnostics, SimulationResult
+from sme_sim.simulation.results import (
+    SimulationDiagnostics,
+    SimulationResult,
+    ValidationAgentRecord,
+)
 from sme_sim.simulation.runtime_state import AgentStore, InitializedPopulation
 from sme_sim.simulation.semantics import EventPriorities, EventType
 from sme_sim.simulation.state import CustomerState
@@ -58,6 +62,7 @@ class PreparedSimulationRun:
     trace_collector: TraceCollector
     maximum_resampling_attempts: int
     emit_final_states: bool
+    validation_horizon_days: float | None
 
 
 def prepare_simulation_run(
@@ -72,6 +77,7 @@ def prepare_simulation_run(
     trace_level: TraceLevel | None = None,
     debug_agent_ids: tuple[str, ...] = (),
     approved_price_sensitivity: BoundPriceSensitivity | None = None,
+    validation_horizon_days: float | None = None,
 ) -> PreparedSimulationRun:
     """Validate and freeze all inputs before any event is scheduled."""
 
@@ -114,6 +120,10 @@ def prepare_simulation_run(
         raise EngineContractError("opportunity member is not in the approved registry")
     if isinstance(master_seed, bool) or not isinstance(master_seed, int) or master_seed < 0:
         raise EngineContractError("master_seed must be a non-negative integer")
+    if validation_horizon_days is not None and not (
+        0.0 < float(validation_horizon_days) <= float(config.clock.horizon_days)
+    ):
+        raise EngineContractError("validation horizon must be positive and within the engine horizon")
     required_reference = {
         "source_order_id", "estimated_duration_days", "signed_deviation_days",
         "actual_duration_days",
@@ -185,6 +195,9 @@ def prepare_simulation_run(
         trace_collector=collector,
         maximum_resampling_attempts=100,
         emit_final_states=emit_final_states,
+        validation_horizon_days=(
+            None if validation_horizon_days is None else float(validation_horizon_days)
+        ),
     )
 
 
@@ -235,6 +248,14 @@ def run_simulation(prepared: PreparedSimulationRun) -> SimulationResult:
     maximum_queue_size = len(queue)
     processed = 0
     previous_sort_key: tuple[float, int, str, int, str] | None = None
+    validation = (
+        {
+            state.agent_id: [state.history_state.value, None, 0]
+            for state in prepared.initial_states
+        }
+        if prepared.validation_horizon_days is not None
+        else None
+    )
 
     while queue.peek() is not None and queue.peek().event_time < prepared.config.clock.horizon_days:
         event = queue.pop()
@@ -276,6 +297,15 @@ def run_simulation(prepared: PreparedSimulationRun) -> SimulationResult:
             states.replace(outcome.state)
             reporting.record_opportunity(event.agent_id, event.event_time, outcome.purchased)
             if outcome.purchase is not None:
+                if (
+                    validation is not None
+                    and 0.0 < float(outcome.purchase.purchase_time)
+                    <= float(prepared.validation_horizon_days)
+                ):
+                    record = validation[event.agent_id]
+                    if record[1] is None:
+                        record[1] = float(outcome.purchase.purchase_time)
+                    record[2] = int(record[2]) + 1
                 queue.schedule_delivery(
                     delivery.schedule(
                         outcome.purchase,
@@ -324,6 +354,19 @@ def run_simulation(prepared: PreparedSimulationRun) -> SimulationResult:
         ),
         warnings=(),
     )
+    validation_records = (
+        tuple(
+            ValidationAgentRecord(
+                agent_id=agent_id,
+                initial_history_state=str(values[0]),
+                first_repeat_day=(None if values[1] is None else float(values[1])),
+                repeat_count=int(values[2]),
+            )
+            for agent_id, values in sorted(validation.items())
+        )
+        if validation is not None
+        else None
+    )
     return SimulationResult(
         run_identity=prepared.identities.run_identity,
         trajectory_identity=prepared.identities.trajectory_identity,
@@ -339,6 +382,7 @@ def run_simulation(prepared: PreparedSimulationRun) -> SimulationResult:
         diagnostics=diagnostics,
         final_states=final_states,
         trace_records=trace.records(),
+        validation_records=validation_records,
     )
 
 

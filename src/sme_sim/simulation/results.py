@@ -49,6 +49,16 @@ class SimulationDiagnostics:
 
 
 @dataclass(frozen=True)
+class ValidationAgentRecord:
+    """Compact, behaviourally inert validation state for a bounded horizon."""
+
+    agent_id: str
+    initial_history_state: str
+    first_repeat_day: float | None
+    repeat_count: int
+
+
+@dataclass(frozen=True)
 class SimulationResult:
     run_identity: str
     trajectory_identity: str
@@ -64,3 +74,4 @@ class SimulationResult:
     diagnostics: SimulationDiagnostics
     final_states: tuple[Any, ...] | None
     trace_records: tuple[Any, ...]
+    validation_records: tuple[ValidationAgentRecord, ...] | None = None
