@@ -202,3 +202,28 @@ def validate_reuse_row(row: Mapping[str, object], expected: Mapping[str, object]
     for field, value in expected.items():
         if row[field] != value:
             raise ValueError(f"reuse mismatch: {field}")
+
+
+def validate_zero_price_reconciliation(frame: pd.DataFrame) -> None:
+    """Require actual behavioural equality for the three zero-price bindings."""
+
+    zero_ids = ("price__low__zero", "price__central__zero", "price__high__zero")
+    subset = frame.loc[frame["analytical_cell_id"].isin(zero_ids)].copy()
+    expected = {(cell_id, seed) for cell_id in zero_ids for seed in SEEDS}
+    observed = set(zip(subset["analytical_cell_id"].astype(str), subset["seed"].astype(int)))
+    if observed != expected:
+        raise ValueError("zero-price reconciliation is incomplete")
+    fields = list(_METRICS)
+    fields.extend(field for field in (
+        "mean_repeat_purchases_among_retained_customers",
+        "realised_delivery_count", "pending_delivery_count_at_end",
+        "delivery_difference_valid_count", "delivery_difference_mean_days",
+        "delivery_difference_min_days", "delivery_difference_max_days",
+        "pairing_identity",
+    ) if field in subset and subset[field].notna().all())
+    for seed, group in subset.groupby("seed"):
+        for field in fields:
+            if group[field].nunique(dropna=False) != 1:
+                raise ValueError(
+                    f"zero-price reconciliation failed: seed={seed}, field={field}"
+                )

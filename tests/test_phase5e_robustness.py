@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from pathlib import Path
+import yaml
 
 from sme_sim.simulation.phase5e_analysis import (
     DELIVERY_IDS,
@@ -14,6 +15,7 @@ from sme_sim.simulation.phase5e_analysis import (
     build_paired_deltas,
     summarize_cells,
     summarize_paired,
+    validate_zero_price_reconciliation,
     validate_component_matrix,
     validate_reuse_row,
 )
@@ -152,6 +154,22 @@ def test_phase5e_config_and_real_phase5d_reuse_are_exactly_frozen():
     assert rejected == []
     assert len({row["source_run_identity"] for row in reuse}) == 210
     assert {row["execution_source"] for row in rows} == {"phase5d_reuse"}
+    assert {row["theta_delivery_value"] for row in rows} == {-0.003483469387952793}
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda raw: raw["delivery_uncertainty"].update({"delivery_shift_days": [-5, 0, 2, 5]}),
+    lambda raw: raw["delivery_uncertainty"].update({"price_change": 0.1}),
+    lambda raw: raw["opportunity_robustness"].update({"theta_price_id": "low"}),
+    lambda raw: raw["opportunity_robustness"]["contexts"]["REFERENCE"].update({"price_change": 0.1}),
+])
+def test_phase5e_config_rejects_any_nonapproved_component_value(tmp_path: Path, mutate):
+    raw = yaml.safe_load(Path("configs/phase5e_robustness.yaml").read_text(encoding="utf-8"))
+    mutate(raw)
+    path = tmp_path / "phase5e.yaml"
+    path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    with pytest.raises(ValueError, match="registry|configuration"):
+        load_phase5e_config(path)
 
 
 def test_component_persistence_is_atomic_strict_and_resumable(tmp_path: Path):
@@ -221,3 +239,39 @@ def test_shard_filter_executes_disjoint_identity_subset(tmp_path: Path):
     assert created == 9 * 15
     assert len(rows) == created
     assert all(seed % 2 == 0 for _, seed in calls)
+
+
+def test_execution_failure_is_persisted_separately_and_never_completed(tmp_path: Path):
+    cells = build_analytical_cells().query("component == 'price_uncertainty'").head(1)
+
+    def fail(_cell, _seed):
+        raise RuntimeError("synthetic execution failure")
+
+    with pytest.raises(RuntimeError, match="synthetic execution failure"):
+        execute_resumable_component(
+            "price_uncertainty", cells, [], tmp_path, "a" * 64, fail,
+            job_filter=lambda _cell, seed: seed == 51001,
+        )
+    failures = list(tmp_path.glob("*.failure.json"))
+    assert len(failures) == 1
+    assert '"completion_status": "FAILED"' in failures[0].read_text(encoding="utf-8")
+    assert list(tmp_path.glob("*.json")) == failures
+
+
+def test_zero_price_cells_reconcile_actual_behavior_by_seed():
+    runs, _ = _synthetic_runs("price_uncertainty")
+    zero_ids = ["price__low__zero", "price__central__zero", "price__high__zero"]
+    baseline = runs.loc[runs.analytical_cell_id.eq(zero_ids[0])].copy()
+    identical = pd.concat([
+        baseline.assign(analytical_cell_id=cell_id) for cell_id in zero_ids
+    ], ignore_index=True)
+    identical["delivery_difference_mean_days"] = -11.0
+    identical.loc[
+        identical.analytical_cell_id.eq("price__central__zero"),
+        "delivery_difference_mean_days",
+    ] = np.nan
+    validate_zero_price_reconciliation(identical)
+    broken = identical.copy()
+    broken.loc[broken.analytical_cell_id.eq("price__high__zero"), "retention_rate_52w"] += 0.0001
+    with pytest.raises(ValueError, match="zero-price reconciliation"):
+        validate_zero_price_reconciliation(broken)

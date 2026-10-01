@@ -28,7 +28,7 @@ from sme_sim.simulation.phase5c_runner import (
 from sme_sim.simulation.phase5e_analysis import (
     DELIVERY_IDS, OPPORTUNITY_REGIMES, PRICE_ASSUMPTIONS, SEEDS,
     build_analytical_cells, build_paired_deltas, summarize_cells, summarize_paired,
-    validate_component_matrix, validate_reuse_row,
+    validate_component_matrix, validate_reuse_row, validate_zero_price_reconciliation,
 )
 from sme_sim.simulation.runtime_state import InitializedPopulation, initialize_population
 
@@ -73,7 +73,27 @@ def load_phase5e_config(path: str | Path) -> Mapping[str, object]:
         raise ValueError("price uncertainty registry differs")
     if tuple(raw["delivery_uncertainty"]["delivery_sensitivity_ids"]) != DELIVERY_IDS:
         raise ValueError("delivery uncertainty registry differs")
+    if raw["delivery_uncertainty"] != {
+        "delivery_sensitivity_ids": list(DELIVERY_IDS),
+        "delivery_shift_days": [-5, 0, 5], "price_change": 0,
+        "theta_price_id": "central", "opportunity_regime_id": "shifted_c7_m30",
+    }:
+        raise ValueError("delivery uncertainty registry differs")
     if tuple(raw["opportunity_robustness"]["opportunity_regime_ids"]) != OPPORTUNITY_REGIMES:
+        raise ValueError("opportunity registry differs")
+    if raw["opportunity_robustness"] != {
+        "opportunity_regime_ids": list(OPPORTUNITY_REGIMES),
+        "contexts": {
+            "REFERENCE": {"price_change": 0.0, "delivery_shift_days": 0},
+            "LOW_PRICE_NEGATIVE_DELIVERY_SHIFT": {
+                "price_change": -0.1, "delivery_shift_days": -5,
+            },
+            "HIGH_PRICE_POSITIVE_DELIVERY_SHIFT": {
+                "price_change": 0.1, "delivery_shift_days": 5,
+            },
+        },
+        "theta_price_id": "central", "delivery_sensitivity_id": "central_refit",
+    }:
         raise ValueError("opportunity registry differs")
     if raw["phase_boundaries"] != {
         "alpha_calibration": False, "behavioural_refit": False, "phase5f_execution": False,
@@ -244,6 +264,7 @@ def load_validated_phase5d_reuse(
                 "regime_id": context.handoff.opportunity_regime.regime_id,
                 "population_id": config["population_id"], "population_hash": context.population_hash,
                 "engine_config_sha256": context.engine_config_sha256,
+                "theta_delivery_value": context.handoff.delivery_sensitivity.theta_delivery,
                 "execution_source": "phase5d_reuse", "completion_status": "COMPLETE",
             }
             rows.append(row)
@@ -289,7 +310,19 @@ def execute_resumable_component(
             if path.exists():
                 row = _read_phase5e_payload(path, component, cell, seed, config_sha256)
             else:
-                metrics = dict(run_one(cell, seed))
+                try:
+                    metrics = dict(run_one(cell, seed))
+                except Exception as exc:
+                    failure = {
+                        "component": component, "analytical_cell_id": cell_id,
+                        "seed": seed, "phase5e_config_sha256": config_sha256,
+                        "completion_status": "FAILED", "error": repr(exc),
+                    }
+                    atomic_write_text(
+                        path.with_suffix(".failure.json"),
+                        json.dumps(failure, sort_keys=True, allow_nan=False, indent=2) + "\n",
+                    )
+                    raise
                 missing = [name for name in _RUN_METRICS if name not in metrics]
                 if missing:
                     raise ValueError(f"Phase 5E simulator result missing fields: {missing}")
@@ -448,6 +481,8 @@ def run_phase5e(root: Path, config_path: Path) -> dict[str, object]:
         new_invocations += created
         frame = pd.DataFrame(rows)
         validate_component_matrix(frame, cells, component)
+        if component == "price_uncertainty":
+            validate_zero_price_reconciliation(frame)
         # Revalidate all freshly persisted execution identities at the production seam.
         registry = cells.loc[cells["component"].eq(component)].set_index("analytical_cell_id")
         for row in frame.loc[frame["execution_source"].eq("phase5e_execution")].to_dict("records"):
@@ -606,6 +641,16 @@ def _report(
             ), "difference_mean"].iloc[0] < 0
         ) for regime in OPPORTUNITY_REGIMES
     )
+    price_low = price.loc[price["analytical_cell_id"].eq("price__low__m10"), "difference_mean"].iloc[0]
+    price_high = price.loc[price["analytical_cell_id"].eq("price__high__m10"), "difference_mean"].iloc[0]
+    opportunity_low = opportunity.loc[
+        opportunity["analytical_cell_id"].str.endswith("LOW_PRICE_NEGATIVE_DELIVERY_SHIFT"),
+        "difference_mean",
+    ]
+    opportunity_high = opportunity.loc[
+        opportunity["analytical_cell_id"].str.endswith("HIGH_PRICE_POSITIVE_DELIVERY_SHIFT"),
+        "difference_mean",
+    ]
     return f"""# Phase 5E Robustness and Parameter Uncertainty
 
 ## Purpose and evidence boundary
@@ -652,7 +697,15 @@ The two selected scenario contrasts retained the same direction across all four 
 
 ## Comparison with Phase 5D and limitations
 
-The tables show Monte Carlo variation, empirical simulation intervals, and paired simulation differences conditional on the frozen model. They are not Malaysian population confidence intervals. The three robustness dimensions remain separate and no Phase 5F work was started.
+## Robust and parameter-sensitive findings
+
+- Price direction was robust across the three assumptions, while magnitude was parameter-sensitive: the -10% mean paired retention difference ranged from {price_low:.8f} (LOW) to {price_high:.8f} (HIGH).
+- The delivery-shift retention response was exactly null across the complete approved signed-days evidence set. Small secondary purchase/conversion differences, where present, remain visible in the paired tables.
+- Opportunity-regime changes preserved contrast direction. The low-price/-5-day mean paired difference ranged from {opportunity_low.min():.8f} to {opportunity_low.max():.8f}; the high-price/+5-day difference ranged from {opportunity_high.min():.8f} to {opportunity_high.max():.8f}.
+
+## Limitations and phase boundary
+
+The tables show Monte Carlo variation, empirical simulation intervals, and paired simulation differences conditional on the frozen model. They are not Malaysian population confidence intervals. The three robustness dimensions remain separate. No alpha recalibration, behavioural refit, parameter change after observation, or Phase 5F work occurred.
 """
 
 
