@@ -1,0 +1,61 @@
+schema_version: 1
+phase: PHASE_5E_ROBUSTNESS_AND_UNCERTAINTY
+execution_enabled: true
+population_id: phase5_research_population_v1
+population_count: 10000
+population_hash: 2bd5945e9ea9f70a11bd9316060246689faaf63ea8736d11609af58518b81dfb
+seeds: [51001, 51002, 51003, 51004, 51005, 51006, 51007, 51008, 51009, 51010, 51011, 51012, 51013, 51014, 51015, 51016, 51017, 51018, 51019, 51020, 51021, 51022, 51023, 51024, 51025, 51026, 51027, 51028, 51029, 51030]
+trace_level: NONE
+price_uncertainty:
+  theta_price: {low: -1.0, central: -2.5, high: -4.0}
+  price_changes: [-0.10, 0.00, 0.10]
+  delivery_sensitivity_id: central_refit
+  delivery_shift_days: 0
+  opportunity_regime_id: shifted_c7_m30
+delivery_uncertainty:
+  delivery_sensitivity_ids: [central_refit, clustered_ci_lower, clustered_ci_upper, T10, T15, T20, T25, zero_effect]
+  delivery_shift_days: [-5, 0, 5]
+  price_change: 0
+  theta_price_id: central
+  opportunity_regime_id: shifted_c7_m30
+opportunity_robustness:
+  opportunity_regime_ids: [shifted_c7_m30, shifted_c14_m60, periodic_c7_i30, periodic_c14_i60]
+  contexts:
+    REFERENCE: {price_change: 0.00, delivery_shift_days: 0}
+    LOW_PRICE_NEGATIVE_DELIVERY_SHIFT: {price_change: -0.10, delivery_shift_days: -5}
+    HIGH_PRICE_POSITIVE_DELIVERY_SHIFT: {price_change: 0.10, delivery_shift_days: 5}
+  theta_price_id: central
+  delivery_sensitivity_id: central_refit
+reuse:
+  phase5d_runs: outputs/experiments/phase5d/phase5d_runs.csv
+  expected_analytical_rows: 270
+protected_inputs:
+  phase5_config: {path: configs/phase5_experiment.yaml, sha256: ba2f5142374e40bba8df47363ea6bc05accda5d285434b58da2a0fc5103fd1c6}
+  phase5b_evidence: {path: docs/evidence/phase5b_price_sensitivity_evidence.md, sha256: 864ebd7a3820c3dfce580a6fc6edb6d6d31a861b3acdfd3f12a9944582690b67}
+  phase5c_decision: {path: outputs/experiments/phase5c/phase5c_decision.json, sha256: 3ce2fc0273f27e8430bfbefce14b84c2be1bc239d03657300de2290299fcd266}
+  phase5d_config: {path: configs/phase5d_primary_experiments.yaml, sha256: 3e0ef6d575e4d9f157a656fcd2fd6d2dc4a51159aacb9dfc8fca78735241e2bf}
+  phase5d_manifest: {path: outputs/experiments/phase5d/phase5d_manifest.json, sha256: 7efc040e400f1679134f11a47bfdaadee8d4213bdeb157cbeec25f5eb4db1c4c}
+  phase5d_runs: {path: outputs/experiments/phase5d/phase5d_runs.csv, sha256: 432be576279af359cdc311e4aef9a4d37110fe9a2541e7630d9b31d97c88c637}
+  population: {path: data/processed/phase5_research_population.csv, sha256: 22dfbeed3e0c8b4fa864ab168c9c789f7db768247bdbdc54344da86a93bcbee9}
+  engine_config: {path: configs/simulation_engine.yaml, sha256: eba98a27ab1c557c3b3f198425eea9d01710db90d20b5403bdb06084c1afb566}
+  phase4b_delivery_uncertainty: {path: outputs/calibration/phase4b_delivery_uncertainty.csv, sha256: 0aff0433cc253dc472dc9d6ac559953144879d9510d3ee7b31a1ed6dedc705a9}
+  phase4b_handoff: {path: outputs/calibration/phase4b_handoff_manifest.json, sha256: c2f56ecb3d8a4798b20f0c39dd2587fb5fc64dc7216651cc79a36db7018da1d0}
+  phase4d_certification: {path: outputs/verification/phase4d_certification.json, sha256: f55647ec2f531200a3e78bfbb8c23c04ad9b7ffaf1a2c1c16664971fc520400c}
+outputs:
+  run_directory: outputs/experiments/phase5e/runs
+  execution_manifest: outputs/experiments/phase5e/phase5e_execution_manifest.json
+  reuse: outputs/experiments/phase5e/phase5e_execution_reuse.csv
+  price_runs: outputs/experiments/phase5e/price_uncertainty_runs.csv
+  price_summary: outputs/experiments/phase5e/price_uncertainty_summary.csv
+  price_paired: outputs/experiments/phase5e/price_uncertainty_paired.csv
+  price_paired_summary: outputs/experiments/phase5e/price_uncertainty_paired_summary.csv
+  delivery_runs: outputs/experiments/phase5e/delivery_uncertainty_runs.csv
+  delivery_summary: outputs/experiments/phase5e/delivery_uncertainty_summary.csv
+  delivery_paired: outputs/experiments/phase5e/delivery_uncertainty_paired.csv
+  delivery_paired_summary: outputs/experiments/phase5e/delivery_uncertainty_paired_summary.csv
+  opportunity_runs: outputs/experiments/phase5e/opportunity_robustness_runs.csv
+  opportunity_summary: outputs/experiments/phase5e/opportunity_robustness_summary.csv
+  opportunity_paired: outputs/experiments/phase5e/opportunity_robustness_paired.csv
+  opportunity_paired_summary: outputs/experiments/phase5e/opportunity_robustness_paired_summary.csv
+  report: outputs/reports/phase5e_robustness_and_uncertainty.md
+phase_boundaries: {alpha_calibration: false, behavioural_refit: false, phase5f_execution: false}
