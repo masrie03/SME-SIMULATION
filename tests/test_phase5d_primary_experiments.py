@@ -16,7 +16,8 @@ from sme_sim.simulation.phase5d_analysis import (
 )
 from sme_sim.simulation.phase5c_runner import load_phase5c_config, prepare_phase5c_execution
 from sme_sim.simulation.phase5d_runner import (
-    _hashes, _reuse_rows, _validate_completed_payload, load_phase5d_config,
+    IncompletePhase5DArtifact, _hashes, _reuse_rows, _validate_completed_payload,
+    load_phase5d_config,
 )
 from pathlib import Path
 
@@ -130,10 +131,12 @@ def test_resume_rejects_partial_or_config_mismatched_payload():
         {"row": {**payload["row"], "phase5d_config_sha256": "b" * 64}, "weekly": payload["weekly"]},
         {"row": {**payload["row"], "seed": 51002}, "weekly": payload["weekly"]},
         {"row": payload["row"]},
-        {"row": {k: v for k, v in payload["row"].items() if k != "delivery_difference_mean_days"}, "weekly": payload["weekly"]},
     ):
         with pytest.raises(ValueError, match="completed Phase 5D"):
             _validate_completed_payload(mutation, "P-5_D0", 51001, "a" * 64)
+    incomplete = {"row": {k: v for k, v in payload["row"].items() if k != "delivery_difference_mean_days"}, "weekly": payload["weekly"]}
+    with pytest.raises(IncompletePhase5DArtifact):
+        _validate_completed_payload(incomplete, "P-5_D0", 51001, "a" * 64)
 
 
 def test_all_phase5d_protected_hashes_match_before_execution():

@@ -29,6 +29,10 @@ from sme_sim.simulation.phase5d_analysis import (
 )
 
 
+class IncompletePhase5DArtifact(ValueError):
+    """Known pre-schema payload that may be regenerated, never trusted as complete."""
+
+
 def load_phase5d_config(path: str | Path) -> Mapping[str, object]:
     raw = load_yaml_config(path)
     if raw.get("phase") != "PHASE_5D_PRIMARY_EXPERIMENTS" or raw.get("execution_enabled") is not True:
@@ -167,23 +171,24 @@ def _execute_one(context, scenario, seed):
 def _validate_completed_payload(payload, scenario: str, seed: int, config_sha256: str) -> None:
     try:
         row = payload["row"]; weekly = payload["weekly"]
-        required = {
-            "mean_repeat_purchases_among_retained_customers", "delivery_summary_available",
-            "realised_delivery_count", "pending_delivery_count_at_end",
-            "delivery_difference_valid_count", "delivery_difference_mean_days",
-            "delivery_difference_min_days", "delivery_difference_max_days",
-        }
         valid = (
             row["scenario_id"] == scenario and row["seed"] == seed
             and row["phase5d_config_sha256"] == config_sha256
             and row["completion_status"] == "COMPLETE"
             and isinstance(weekly, list) and len(weekly) == 52
-            and required.issubset(row)
         )
     except (KeyError, TypeError):
         valid = False
     if not valid:
         raise ValueError("completed Phase 5D payload is partial or provenance-mismatched")
+    required = {
+        "mean_repeat_purchases_among_retained_customers", "delivery_summary_available",
+        "realised_delivery_count", "pending_delivery_count_at_end",
+        "delivery_difference_valid_count", "delivery_difference_mean_days",
+        "delivery_difference_min_days", "delivery_difference_max_days",
+    }
+    if not required.issubset(row):
+        raise IncompletePhase5DArtifact("completed Phase 5D payload lacks delivery summaries")
 
 
 def run_phase5d(root: Path, config_path: Path) -> dict[str, object]:
@@ -203,7 +208,7 @@ def run_phase5d(root: Path, config_path: Path) -> dict[str, object]:
                 try:
                     _validate_completed_payload(payload,scenario,seed,config_digest)
                     row=payload["row"]; weekly=payload["weekly"]
-                except ValueError:
+                except IncompletePhase5DArtifact:
                     row,weekly=_execute_one(context,scenario,seed); row["phase5d_config_sha256"] = config_digest
                     atomic_write_text(path,json.dumps({"row":row,"weekly":weekly},sort_keys=True,allow_nan=False,indent=2)+"\n")
                     new_count+=1
