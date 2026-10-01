@@ -1,0 +1,128 @@
+schema_version: 1
+phase: PHASE_5F_FINAL_SYNTHESIS
+synthesis_enabled: true
+seed_count: 30
+seeds: [51001, 51002, 51003, 51004, 51005, 51006, 51007, 51008, 51009, 51010, 51011, 51012, 51013, 51014, 51015, 51016, 51017, 51018, 51019, 51020, 51021, 51022, 51023, 51024, 51025, 51026, 51027, 51028, 51029, 51030]
+
+population:
+  population_id: phase5_research_population_v1
+  population_count: 10000
+  population_identity_sha256: 2bd5945e9ea9f70a11bd9316060246689faaf63ea8736d11609af58518b81dfb
+  population_artifact_sha256: 22dfbeed3e0c8b4fa864ab168c9c789f7db768247bdbdc54344da86a93bcbee9
+
+price_registry:
+  zero_reference: 0.0
+  low: -1.0
+  central: -2.5
+  high: -4.0
+delivery_registry_ids: [central_refit, clustered_ci_lower, clustered_ci_upper, T10, T15, T20, T25, zero_effect]
+opportunity_registry_ids: [shifted_c7_m30, shifted_c14_m60, periodic_c7_i30, periodic_c14_i60]
+
+allowed_finding_statuses:
+  - ROBUST_WITHIN_TESTED_ASSUMPTIONS
+  - PARAMETER_SENSITIVE
+  - NULL_WITHIN_TESTED_ASSUMPTIONS
+  - PERFORMANCE_LIMITATION
+  - NOT_ESTABLISHED
+
+research_traceability:
+  RQ1: Which theory-grounded behavioural and market variables are suitable for representing customer repeat-purchase decisions in a lightweight simulation framework intended for Malaysian e-commerce SME decision support?
+  RO1: Synthesise relevant consumer-decision and simulation literature into an explicit theory-to-variable mapping with stated assumptions, proxies and exclusions.
+  RQ2: How can these variables be operationalised and calibrated with transaction-level proxy data in an integrated customer-agent, scenario and simulation architecture for relative-price and delivery experiments?
+  RO2: Design and implement the framework, demonstrate proxy calibration using Olist data, and document agent states, decision rules, scenario controls, transitions and outputs.
+  RQ3: To what extent does the framework demonstrate implementation consistency, theoretically expected sensitivity, incremental value over simpler representations, repeated-run robustness, temporal pattern plausibility, expert-perceived interpretability and computational lightness?
+  RO3: Evaluate the framework using verification tests, comparative baselines, limited component ablations, holdout and pattern checks, repeated-seed sensitivity and uncertainty analysis, computational profiling, and structured independent expert assessment.
+
+inputs:
+  phase5_config: configs/phase5_experiment.yaml
+  phase5b_evidence: docs/evidence/phase5b_price_sensitivity_evidence.md
+  phase5c_config: configs/phase5c_seed_stability.yaml
+  phase5c_decision: outputs/experiments/phase5c/phase5c_decision.json
+  phase5c_runs: outputs/experiments/phase5c/phase5c_runs.csv
+  phase5c_checkpoints: outputs/experiments/phase5c/phase5c_checkpoint_statistics.csv
+  phase5c_report: outputs/reports/phase5c_seed_stability.md
+  phase5d_config: configs/phase5d_primary_experiments.yaml
+  phase5d_manifest: outputs/experiments/phase5d/phase5d_manifest.json
+  phase5d_runs: outputs/experiments/phase5d/phase5d_runs.csv
+  phase5d_summary: outputs/experiments/phase5d/phase5d_scenario_summary.csv
+  phase5d_paired_summary: outputs/experiments/phase5d/phase5d_paired_summary.csv
+  phase5d_report: outputs/reports/phase5d_primary_experiments.md
+  phase5e_config: configs/phase5e_robustness.yaml
+  phase5e_manifest: outputs/experiments/phase5e/phase5e_execution_manifest.json
+  phase5e_price_runs: outputs/experiments/phase5e/price_uncertainty_runs.csv
+  phase5e_price_summary: outputs/experiments/phase5e/price_uncertainty_summary.csv
+  phase5e_price_paired_summary: outputs/experiments/phase5e/price_uncertainty_paired_summary.csv
+  phase5e_delivery_runs: outputs/experiments/phase5e/delivery_uncertainty_runs.csv
+  phase5e_delivery_summary: outputs/experiments/phase5e/delivery_uncertainty_summary.csv
+  phase5e_delivery_paired_summary: outputs/experiments/phase5e/delivery_uncertainty_paired_summary.csv
+  phase5e_opportunity_runs: outputs/experiments/phase5e/opportunity_robustness_runs.csv
+  phase5e_opportunity_summary: outputs/experiments/phase5e/opportunity_robustness_summary.csv
+  phase5e_opportunity_paired_summary: outputs/experiments/phase5e/opportunity_robustness_paired_summary.csv
+  phase5e_report: outputs/reports/phase5e_robustness_and_uncertainty.md
+  phase4d_certification: outputs/verification/phase4d_certification.json
+  phase4d_report: outputs/reports/olist_phase4d_engine_verification.md
+  population: data/processed/phase5_research_population.csv
+  engine_config: configs/simulation_engine.yaml
+  proposal: ../Concept/Improved_Research_Proposal_TP143355_v2.docx
+
+protected_inputs:
+  phase5_config: {path: configs/phase5_experiment.yaml, sha256: ba2f5142374e40bba8df47363ea6bc05accda5d285434b58da2a0fc5103fd1c6}
+  phase5b_evidence: {path: docs/evidence/phase5b_price_sensitivity_evidence.md, sha256: 864ebd7a3820c3dfce580a6fc6edb6d6d31a861b3acdfd3f12a9944582690b67}
+  phase5c_config: {path: configs/phase5c_seed_stability.yaml, sha256: 3b1934ff329436f3376136ab4bd126e24523a2fd21ee447dd71775592fc739fa}
+  phase5c_decision: {path: outputs/experiments/phase5c/phase5c_decision.json, sha256: 3ce2fc0273f27e8430bfbefce14b84c2be1bc239d03657300de2290299fcd266}
+  phase5c_runs: {path: outputs/experiments/phase5c/phase5c_runs.csv, sha256: 879c357c8eb4d4aa59af50ea892fe90d0db1e88fb99a1608bc1473401e1a1882}
+  phase5c_checkpoints: {path: outputs/experiments/phase5c/phase5c_checkpoint_statistics.csv, sha256: a4803d931ae868b84c30e211b7a7e5784f6a0ccb03e9d89db2daaad7865013e0}
+  phase5c_report: {path: outputs/reports/phase5c_seed_stability.md, sha256: abd330f2bf12df6a36237d6c234db18da9ba6eb65f94aba6078bea479e29fdd1}
+  phase5d_config: {path: configs/phase5d_primary_experiments.yaml, sha256: 3e0ef6d575e4d9f157a656fcd2fd6d2dc4a51159aacb9dfc8fca78735241e2bf}
+  phase5d_manifest: {path: outputs/experiments/phase5d/phase5d_manifest.json, sha256: 7efc040e400f1679134f11a47bfdaadee8d4213bdeb157cbeec25f5eb4db1c4c}
+  phase5d_runs: {path: outputs/experiments/phase5d/phase5d_runs.csv, sha256: 432be576279af359cdc311e4aef9a4d37110fe9a2541e7630d9b31d97c88c637}
+  phase5d_summary: {path: outputs/experiments/phase5d/phase5d_scenario_summary.csv, sha256: a2adaf34c07f6e32f19b50941fe94395feb48128a8365802220c2a5e9dcbd522}
+  phase5d_paired_summary: {path: outputs/experiments/phase5d/phase5d_paired_summary.csv, sha256: 88ef5ce2cc6e2c4c9126a4396608f9632297fb41542fd825d04e98b4fe56bc7d}
+  phase5d_report: {path: outputs/reports/phase5d_primary_experiments.md, sha256: 11d3c71684b593395c2b18a0bc39dc7c63afc49f84b906b6881a76ef0b201841}
+  phase5e_config: {path: configs/phase5e_robustness.yaml, sha256: 0d179758b5f79cb35b3ea32458d9b0b719587411e15b961f678c7f3780dc4ce1}
+  phase5e_manifest: {path: outputs/experiments/phase5e/phase5e_execution_manifest.json, sha256: cbfa6e9722f7d6bb9babcfc18c219b0877d7a9fdf4bb5a694a49008cf2b3792b}
+  phase5e_price_runs: {path: outputs/experiments/phase5e/price_uncertainty_runs.csv, sha256: fad4bbf1d700bb918be146fd176ce7e60888d08c162bf6ff6b8a461ded36d35f}
+  phase5e_price_summary: {path: outputs/experiments/phase5e/price_uncertainty_summary.csv, sha256: 00529dac815789f924d46e78fbf8076218162ab639f36916be72e43cf957e702}
+  phase5e_price_paired_summary: {path: outputs/experiments/phase5e/price_uncertainty_paired_summary.csv, sha256: 118d124d852cc4718db8f2858103eef02c55d91884d2f30df80f4a5db5eb8976}
+  phase5e_delivery_runs: {path: outputs/experiments/phase5e/delivery_uncertainty_runs.csv, sha256: 4aa486702be5dc1b279b2ee4172a0b4f23b392d39207ed6dfc6bfa1a60ec772a}
+  phase5e_delivery_summary: {path: outputs/experiments/phase5e/delivery_uncertainty_summary.csv, sha256: 5577307b7c4cfcd3c5f1fe3d5f9929d05e3b9eb6fc11e136bcddd38ec2b56bdb}
+  phase5e_delivery_paired_summary: {path: outputs/experiments/phase5e/delivery_uncertainty_paired_summary.csv, sha256: 209c8c37f1bdb828f7ccf923fa20325908f5de2442be349d9c88ee6befe18b42}
+  phase5e_opportunity_runs: {path: outputs/experiments/phase5e/opportunity_robustness_runs.csv, sha256: b0274ba347c345a4c7da59dec52f23761f3a985b780a2ed4843ebcf3432f2011}
+  phase5e_opportunity_summary: {path: outputs/experiments/phase5e/opportunity_robustness_summary.csv, sha256: 3d9e5d788b663d023602a94f310025c30c65d250db229107bb79a166b164883d}
+  phase5e_opportunity_paired_summary: {path: outputs/experiments/phase5e/opportunity_robustness_paired_summary.csv, sha256: 1d86cd3d48f489e9df7b39fa36ffbed7fc626c7378045fea1b3732100f3aba63}
+  phase5e_report: {path: outputs/reports/phase5e_robustness_and_uncertainty.md, sha256: a4f69853b334b6353cf44d3f9ff1f8e7a6991708583fe989ee5d4df85c73c654}
+  phase4d_certification: {path: outputs/verification/phase4d_certification.json, sha256: f55647ec2f531200a3e78bfbb8c23c04ad9b7ffaf1a2c1c16664971fc520400c}
+  phase4d_report: {path: outputs/reports/olist_phase4d_engine_verification.md, sha256: dfcdf1bb2be99e5d0a6f56bd94300470ef90e2f7547f8c4e7baf71b2d78c75d5}
+  population: {path: data/processed/phase5_research_population.csv, sha256: 22dfbeed3e0c8b4fa864ab168c9c789f7db768247bdbdc54344da86a93bcbee9}
+  engine_config: {path: configs/simulation_engine.yaml, sha256: eba98a27ab1c557c3b3f198425eea9d01710db90d20b5403bdb06084c1afb566}
+  proposal: {path: ../Concept/Improved_Research_Proposal_TP143355_v2.docx, sha256: 6a07656a3fe4cb2137b42c1fc524d5a44302905e626b979ea7b206016a046ca8}
+
+phase_commits:
+  phase5a: [d666b4c5e1afd62727999633cacb464cf1210989]
+  phase5b: [5640e6ca814ae070a8bf3255de1c3c6a6ec7a0c2]
+  phase5c: [37b379ea9dbde83eafe0853fd27b0328dcf9dd3c, 6c9558dcf362fa3ea28deebb70a64873ddba2b96, 52cfc642b14f73c4628da766f4d2800bf318a08a]
+  phase5d: [9dabc0a3e54b8c2eaff50c24a3847dc4204e7cd1, bb90b9c10352dae7a53329b905eeb2c150219238, b8c158c7aa9dcd2aecf4627abe223d98461df78d]
+  phase5e: [f5653b53f06871a4a3a0e238f55ac9fb104ed00a, 8d01443d42c0f1003b0988c779ee6c1cdeb77bc4, e9277a74a969681853efc7ed1642a2427b6a6d89, 7da428c9e1315d53b822fb963a932c954384d252, 31685f388483024fc340c7cd76c5b03f5a8fd82a, 4e9f5b0a9a04394ec823f57c62a6a63a845f4a54]
+
+outputs:
+  canonical_results: outputs/synthesis/phase5_canonical_results.csv
+  experimental_design: outputs/synthesis/phase5_experimental_design_summary.csv
+  monte_carlo_stability: outputs/synthesis/phase5c_monte_carlo_stability.csv
+  primary_price_axis: outputs/synthesis/phase5d_primary_price_axis.csv
+  primary_delivery_axis: outputs/synthesis/phase5d_primary_delivery_axis.csv
+  selected_joint_conditions: outputs/synthesis/phase5d_selected_joint_conditions.csv
+  price_uncertainty: outputs/synthesis/phase5e_price_uncertainty.csv
+  delivery_uncertainty: outputs/synthesis/phase5e_delivery_uncertainty.csv
+  opportunity_robustness: outputs/synthesis/phase5e_opportunity_robustness.csv
+  robustness_classification: outputs/synthesis/phase5_robustness_classification.csv
+  claim_boundaries: outputs/synthesis/phase5_claim_boundaries.csv
+  rq_traceability: outputs/synthesis/phase5_rq_traceability.csv
+  reproducibility_manifest: outputs/synthesis/phase5_reproducibility_manifest.json
+  report: outputs/reports/phase5f_final_synthesis.md
+
+phase_boundaries:
+  simulation_execution: false
+  alpha_calibration: false
+  behavioural_refit: false
+  post_hoc_testing: false
+  parameter_changes: false
