@@ -500,8 +500,11 @@ def run_phase5e_shard(
     config_digest = sha256(config_path.read_bytes()).hexdigest()
     protected_before = _hashes(root, config["protected_inputs"])
     cells = build_analytical_cells()
-    contexts = prepare_phase5e_contexts(root, config, cells)
-    reused, _, _ = load_validated_phase5d_reuse(root, config, cells, contexts)
+    component_cells = cells.loc[cells["component"].eq(component)].copy()
+    if component_cells.empty:
+        raise ValueError(f"unknown Phase 5E component: {component}")
+    contexts = prepare_phase5e_contexts(root, config, component_cells)
+    reused, _, _ = load_validated_phase5d_reuse(root, config, component_cells, contexts)
     component_reuse = [row for row in reused if row["component"] == component]
     run_directory = root / str(config["outputs"]["run_directory"]) / component
 
@@ -509,7 +512,7 @@ def run_phase5e_shard(
         context = contexts[(str(cell["opportunity_regime_id"]), str(cell["delivery_sensitivity_id"]))]
         return _execute_one(context, cell, seed, config)
 
-    registry = cells.loc[cells["component"].eq(component)].reset_index(drop=True)
+    registry = component_cells.reset_index(drop=True)
     ordinal = {
         (str(cell.analytical_cell_id), seed): index
         for index, (cell, seed) in enumerate(
