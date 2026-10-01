@@ -189,3 +189,27 @@ def test_component_persistence_is_atomic_strict_and_resumable(tmp_path: Path):
         execute_resumable_component(
             "price_uncertainty", cells, reused, tmp_path, "a" * 64, run_one,
         )
+
+
+def test_shard_filter_executes_disjoint_identity_subset(tmp_path: Path):
+    cells = build_analytical_cells().query("component == 'price_uncertainty'").copy()
+    calls: list[tuple[str, int]] = []
+
+    def run_one(cell, seed):
+        calls.append((cell["analytical_cell_id"], seed))
+        return {
+            "retention_rate_52w": 0.01, "purchases_per_customer": 0.011,
+            "opportunity_conversion_rate": 0.001, "total_repeat_purchases": 110,
+            "retained_customer_count": 100, "opportunities_per_customer": 10.0,
+            "runtime_seconds": 0.1, "run_identity": f"{cell['analytical_cell_id']}-{seed}",
+            "trajectory_identity": f"{cell['analytical_cell_id']}-{seed}",
+            "pairing_identity": f"pair-{seed}",
+        }
+
+    rows, created = execute_resumable_component(
+        "price_uncertainty", cells, [], tmp_path, "a" * 64, run_one,
+        job_filter=lambda _cell, seed: seed % 2 == 0,
+    )
+    assert created == 9 * 15
+    assert len(rows) == created
+    assert all(seed % 2 == 0 for _, seed in calls)

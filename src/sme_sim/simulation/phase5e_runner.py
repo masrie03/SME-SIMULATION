@@ -8,7 +8,7 @@ import argparse
 import json
 from pathlib import Path
 from types import MappingProxyType
-from typing import Mapping
+from typing import Callable, Mapping
 import time
 
 import pandas as pd
@@ -260,6 +260,8 @@ def execute_resumable_component(
     run_directory: Path,
     config_sha256: str,
     run_one,
+    *,
+    job_filter: Callable[[Mapping[str, object], int], bool] | None = None,
 ) -> tuple[list[dict[str, object]], int]:
     """Complete one frozen component, trusting only exact atomic payloads."""
 
@@ -273,6 +275,8 @@ def execute_resumable_component(
     for cell in registry.to_dict("records"):
         cell_id = str(cell["analytical_cell_id"])
         for seed in SEEDS:
+            if job_filter is not None and not job_filter(cell, seed):
+                continue
             key = (cell_id, seed)
             if key in present:
                 continue
@@ -482,6 +486,49 @@ def run_phase5e(root: Path, config_path: Path) -> dict[str, object]:
     return manifest
 
 
+def run_phase5e_shard(
+    root: Path,
+    config_path: Path,
+    component: str,
+    shard_index: int,
+    shard_count: int,
+) -> dict[str, object]:
+    if shard_count < 1 or not 0 <= shard_index < shard_count:
+        raise ValueError("invalid Phase 5E shard registry")
+    root = root.resolve()
+    config = load_phase5e_config(config_path)
+    config_digest = sha256(config_path.read_bytes()).hexdigest()
+    protected_before = _hashes(root, config["protected_inputs"])
+    cells = build_analytical_cells()
+    contexts = prepare_phase5e_contexts(root, config, cells)
+    reused, _, _ = load_validated_phase5d_reuse(root, config, cells, contexts)
+    component_reuse = [row for row in reused if row["component"] == component]
+    run_directory = root / str(config["outputs"]["run_directory"]) / component
+
+    def run_one(cell, seed):
+        context = contexts[(str(cell["opportunity_regime_id"]), str(cell["delivery_sensitivity_id"]))]
+        return _execute_one(context, cell, seed, config)
+
+    registry = cells.loc[cells["component"].eq(component)].reset_index(drop=True)
+    ordinal = {
+        (str(cell.analytical_cell_id), seed): index
+        for index, (cell, seed) in enumerate(
+            (pair for cell in registry.itertuples(index=False) for pair in ((cell, seed) for seed in SEEDS))
+        )
+    }
+    rows, created = execute_resumable_component(
+        component, cells, component_reuse, run_directory, config_digest, run_one,
+        job_filter=lambda cell, seed: ordinal[(str(cell["analytical_cell_id"]), seed)] % shard_count == shard_index,
+    )
+    if _hashes(root, config["protected_inputs"]) != protected_before:
+        raise ValueError("protected inputs changed during Phase 5E shard")
+    return {
+        "component": component, "shard_index": shard_index, "shard_count": shard_count,
+        "new_invocations": created,
+        "completed_rows_visible_to_shard": len(rows),
+    }
+
+
 def _write_checkpoint_manifest(
     path: Path,
     protected_before: Mapping[str, str],
@@ -605,12 +652,25 @@ def _main() -> int:
     parser = argparse.ArgumentParser(description="Run frozen Phase 5E robustness campaign")
     parser.add_argument("--repository-root", default=".")
     parser.add_argument("--config", default="configs/phase5e_robustness.yaml")
+    parser.add_argument("--execute-component", choices=(
+        "price_uncertainty", "delivery_uncertainty", "opportunity_robustness",
+    ))
+    parser.add_argument("--shard-index", type=int)
+    parser.add_argument("--shard-count", type=int)
     args = parser.parse_args()
     root = Path(args.repository_root).resolve()
     config_path = Path(args.config)
     if not config_path.is_absolute():
         config_path = root / config_path
-    print(json.dumps(run_phase5e(root, config_path), sort_keys=True))
+    if args.execute_component is not None:
+        if args.shard_index is None or args.shard_count is None:
+            parser.error("component execution requires --shard-index and --shard-count")
+        result = run_phase5e_shard(
+            root, config_path, args.execute_component, args.shard_index, args.shard_count,
+        )
+    else:
+        result = run_phase5e(root, config_path)
+    print(json.dumps(result, sort_keys=True))
     return 0
 
 
