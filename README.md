@@ -87,7 +87,7 @@ streamlit run streamlit_app.py
 ```
 
 Use the Scenario Explorer for the 13 validated primary conditions, then open
-the Research Evidence sections for robustness, Monte Carlo stability, claim
+Research & Validation for robustness, repeated-run consistency, claim
 boundaries, RQ/RO traceability, and reproducibility metadata. The interface is
 an exploratory decision-support prototype, not a Malaysian forecast,
 optimisation tool, or business recommendation system.

@@ -15,10 +15,12 @@ def test_dataframe_height_is_optional_and_explicit_height_remains_valid() -> Non
     assert app.radio[0].value == "Scenario Explorer"
     assert any("Explore how different price" in item.value for item in app.markdown)
 
-    app.radio[0].set_value("Robustness Analysis").run()
+    app.radio[0].set_value("Research & Validation").run()
     assert len(app.exception) == 0
+    assert any(item.label == "Research topic" for item in app.selectbox)
 
-    app.radio[0].set_value("RQ / RO Traceability").run()
+    topic = next(item for item in app.selectbox if item.label == "Research topic")
+    topic.set_value("RQ / RO Traceability").run()
     assert len(app.exception) == 0
 
 
@@ -28,15 +30,33 @@ def test_all_navigation_sections_render_from_validated_evidence() -> None:
     for page in (
         "Compare Scenarios",
         "Results & Trends",
-        "How the Model Works",
-        "Robustness Analysis",
+        "How It Works",
+        "About This Tool",
+        "Research & Validation",
+    ):
+        app.radio[0].set_value(page).run()
+        assert len(app.exception) == 0, page
+
+
+def test_research_pages_are_isolated_from_primary_navigation() -> None:
+    app = AppTest.from_file(str(APP_PATH), default_timeout=15).run()
+
+    assert app.radio[0].options == [
+        "Scenario Explorer",
+        "Compare Scenarios",
+        "Results & Trends",
+        "How It Works",
+        "About This Tool",
+        "Research & Validation",
+    ]
+    for research_only in (
+        "Robustness",
         "Monte Carlo Stability",
         "Evidence Boundaries",
         "RQ / RO Traceability",
         "Reproducibility",
     ):
-        app.radio[0].set_value(page).run()
-        assert len(app.exception) == 0, page
+        assert research_only not in app.radio[0].options
 
 
 def test_streamlit_app_has_no_simulator_execution_imports() -> None:

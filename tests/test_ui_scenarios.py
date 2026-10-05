@@ -12,10 +12,16 @@ from sme_sim.ui_scenarios import (
     format_percentage,
     format_percentage_points,
     format_relative_change,
+    format_secondary_metric,
     interpret_scenario,
+    scenario_outcome_explanation,
+    scenario_outcome_headline,
+    scenario_title,
+    technical_detail_rows,
     parse_scenario_id,
     price_label,
     build_primary_evidence,
+    comparison_relation_phrase,
 )
 
 
@@ -91,10 +97,71 @@ def test_baseline_comparison_and_interpretation_are_deterministic() -> None:
     assert format_relative_change(comparison.relative_change) == "+30.2%"
 
     text = interpret_scenario(comparison)
-    assert "2.957%" in text
-    assert "2.271%" in text
-    assert "higher by 0.686 percentage points" in text
-    assert "causal business effect" in text
+    assert text == (
+        "Customer retention was higher under this simulated scenario. "
+        "Under this simulated scenario, more existing customers made at least "
+        "one repeat purchase during the year."
+    )
+
+
+def test_plain_language_outcomes_cover_higher_lower_and_unchanged() -> None:
+    registry = ScenarioRegistry.from_primary_evidence(primary_frame())
+
+    higher = registry.compare_to_baseline(-0.10, 0)
+    lower = registry.compare_to_baseline(0.10, 0)
+    unchanged = registry.compare_to_baseline(0.0, 5)
+
+    assert scenario_outcome_headline(higher) == (
+        "Customer retention was higher under this simulated scenario."
+    )
+    assert scenario_outcome_explanation(higher).startswith(
+        "Under this simulated scenario, more existing customers"
+    )
+    assert scenario_outcome_headline(lower) == (
+        "Customer retention was lower under this simulated scenario."
+    )
+    assert scenario_outcome_headline(unchanged) == (
+        "Customer retention stayed about the same under this simulated scenario."
+    )
+
+
+def test_plain_language_zero_uses_display_precision_not_significance() -> None:
+    comparison = __import__("sme_sim.ui_scenarios", fromlist=["BaselineComparison"]).BaselineComparison(
+        selected_scenario_id="P0_D0",
+        selected_retention=0.022710004,
+        baseline_retention=0.022710000,
+        absolute_change=0.000000004,
+        percentage_point_change=0.0000004,
+        relative_change=0.000000176,
+    )
+
+    assert scenario_outcome_headline(comparison) == (
+        "Customer retention stayed about the same under this simulated scenario."
+    )
+
+
+def test_technical_details_are_human_readable_and_exact() -> None:
+    comparison = ScenarioRegistry.from_primary_evidence(
+        primary_frame()
+    ).compare_to_baseline(-0.10, 0)
+
+    details = dict(
+        technical_detail_rows(
+            comparison,
+            seed_count=30,
+            price_sensitivity="CENTRAL (theta = -2.5)",
+            opportunity_regime="shifted_c7_m30",
+        )
+    )
+
+    assert details["Scenario ID"] == "P-10_D0"
+    assert details["Current conditions scenario"] == "P0_D0"
+    assert details["Selected retention"] == "2.957%"
+    assert details["Current conditions retention"] == "2.271%"
+    assert details["Relative change"] == "+30.2%"
+    assert details["Repeated runs"] == "30"
+    assert details["Price sensitivity"] == "CENTRAL (theta = -2.5)"
+    assert details["Opportunity process"] == "shifted_c7_m30"
 
 
 def test_human_readable_control_labels() -> None:
@@ -104,6 +171,23 @@ def test_human_readable_control_labels() -> None:
     assert delivery_label(-5) == "5 days faster"
     assert delivery_label(0) == "No delivery change"
     assert delivery_label(2) == "2 days slower"
+
+
+def test_scenario_titles_hide_internal_codes() -> None:
+    assert scenario_title(0.0, 0) == "No price change · No delivery change"
+    assert scenario_title(-0.10, -5) == "Price 10% lower · 5 days faster"
+
+
+def test_comparison_relation_uses_plain_grammatical_language() -> None:
+    assert comparison_relation_phrase(0.00686) == "higher than"
+    assert comparison_relation_phrase(-0.00465) == "lower than"
+    assert comparison_relation_phrase(0.000000004) == "about the same as"
+
+
+def test_secondary_metric_format_preserves_small_meaningful_values() -> None:
+    assert format_secondary_metric(0.02292) == "0.023"
+    assert format_secondary_metric(1.0094) == "1.009"
+    assert format_secondary_metric(227.1) == "227.1"
 
 
 def test_real_primary_evidence_exposes_exact_validated_registry() -> None:

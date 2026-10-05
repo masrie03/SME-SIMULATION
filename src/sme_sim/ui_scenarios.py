@@ -169,6 +169,19 @@ def delivery_label(value: int | float) -> str:
     return f"{abs(days)} {'day' if abs(days) == 1 else 'days'} {'faster' if days < 0 else 'slower'}"
 
 
+def scenario_title(price_change: float, delivery_shift: int | float) -> str:
+    price = price_label(price_change)
+    price_text = price if float(price_change) == 0.0 else f"Price {price.lower()}"
+    return f"{price_text} · {delivery_label(delivery_shift)}"
+
+
+def comparison_relation_phrase(retention_difference: float) -> str:
+    """Describe a comparison at the UI's three-decimal pp precision."""
+    if f"{abs(float(retention_difference) * 100):.3f}" == "0.000":
+        return "about the same as"
+    return "higher than" if retention_difference > 0 else "lower than"
+
+
 def format_percentage(value: float) -> str:
     return f"{float(value) * 100:.3f}%"
 
@@ -181,21 +194,71 @@ def format_relative_change(value: float) -> str:
     return f"{float(value) * 100:+.1f}%"
 
 
-def interpret_scenario(comparison: BaselineComparison) -> str:
-    if math.isclose(comparison.absolute_change, 0.0, abs_tol=1e-15):
-        direction = "unchanged from the reference scenario"
-    else:
-        adjective = "higher" if comparison.absolute_change > 0 else "lower"
-        direction = (
-            f"{adjective} by {abs(comparison.percentage_point_change):.3f} "
-            "percentage points"
+def format_secondary_metric(value: float) -> str:
+    numeric = float(value)
+    return f"{numeric:,.3f}" if abs(numeric) < 10 else f"{numeric:,.1f}"
+
+
+def _display_direction(comparison: BaselineComparison) -> str:
+    """Classify only what the three-decimal percentage-point display shows."""
+    if f"{abs(comparison.percentage_point_change):.3f}" == "0.000":
+        return "unchanged"
+    return "higher" if comparison.percentage_point_change > 0 else "lower"
+
+
+def scenario_outcome_headline(comparison: BaselineComparison) -> str:
+    direction = _display_direction(comparison)
+    if direction == "unchanged":
+        return (
+            "Customer retention stayed about the same under this simulated "
+            "scenario."
+        )
+    return f"Customer retention was {direction} under this simulated scenario."
+
+
+def scenario_outcome_explanation(comparison: BaselineComparison) -> str:
+    direction = _display_direction(comparison)
+    if direction == "higher":
+        return (
+            "Under this simulated scenario, more existing customers made at "
+            "least one repeat purchase during the year."
+        )
+    if direction == "lower":
+        return (
+            "Under this simulated scenario, fewer existing customers made at "
+            "least one repeat purchase during the year."
         )
     return (
-        f"Under this validated simulation condition, 52-week retention was "
-        f"{format_percentage(comparison.selected_retention)}, compared with "
-        f"{format_percentage(comparison.baseline_retention)} under the reference "
-        f"scenario. Simulated retention was {direction}.\n\n"
-        "This difference is conditional on the implemented model, population, "
-        "parameter assumptions and opportunity process. It should not be "
-        "interpreted as a causal business effect."
+        "Under this simulated scenario, about the same share of existing "
+        "customers made at least one repeat purchase during the year."
+    )
+
+
+def interpret_scenario(comparison: BaselineComparison) -> str:
+    return (
+        f"{scenario_outcome_headline(comparison)} "
+        f"{scenario_outcome_explanation(comparison)}"
+    )
+
+
+def technical_detail_rows(
+    comparison: BaselineComparison,
+    *,
+    seed_count: int,
+    price_sensitivity: str,
+    opportunity_regime: str,
+) -> tuple[tuple[str, str], ...]:
+    """Return stable display rows without changing underlying evidence."""
+    return (
+        ("Scenario ID", comparison.selected_scenario_id),
+        ("Current conditions scenario", "P0_D0"),
+        ("Selected retention", format_percentage(comparison.selected_retention)),
+        (
+            "Current conditions retention",
+            format_percentage(comparison.baseline_retention),
+        ),
+        ("Relative change", format_relative_change(comparison.relative_change)),
+        ("Repeated runs", str(int(seed_count))),
+        ("Price sensitivity", price_sensitivity),
+        ("Opportunity process", opportunity_regime),
     )
