@@ -1,5 +1,3 @@
-# streamlit_app.py
-
 from __future__ import annotations
 
 import sys
@@ -9,657 +7,528 @@ import pandas as pd
 import streamlit as st
 
 
-# ---------------------------------------------------------
-# Project setup
-# ---------------------------------------------------------
-
 PROJECT_ROOT = Path(__file__).resolve().parent
 SRC = PROJECT_ROOT / "src"
-
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-
 from sme_sim.ui_data import (  # noqa: E402
     ArtifactNotFoundError,
-    baseline_retention,
-    find_column,
+    ArtifactSchemaError,
     load_phase5_artifacts,
-    paired_delta_column,
-    retention_column,
-    scenario_column,
+)
+from sme_sim.ui_scenarios import (  # noqa: E402
+    ScenarioRegistry,
+    build_primary_evidence,
+    delivery_label,
+    format_percentage,
+    format_percentage_points,
+    format_relative_change,
+    interpret_scenario,
+    price_label,
 )
 
 
-# ---------------------------------------------------------
-# Page configuration
-# ---------------------------------------------------------
-
 st.set_page_config(
-    page_title="SME Behavioural Microsimulation",
-    page_icon="📊",
+    page_title="SME Microsimulation",
+    page_icon="◫",
     layout="wide",
 )
 
 
-# ---------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------
-
 @st.cache_data(show_spinner=False)
-def load_artifacts():
+def load_artifacts() -> dict[str, pd.DataFrame | dict]:
+    """Read the validated evidence package once; never run the simulator."""
     return load_phase5_artifacts(PROJECT_ROOT)
-
-
-def percentage(value: float | None) -> str:
-    if value is None or pd.isna(value):
-        return "N/A"
-
-    return f"{value * 100:.3f}%"
-
-
-def signed_percentage_points(value: float | None) -> str:
-    if value is None or pd.isna(value):
-        return "N/A"
-
-    return f"{value * 100:+.3f} pp"
 
 
 def show_dataframe(
     df: pd.DataFrame,
     *,
     height: int | None = None,
-):
-    kwargs = {
+) -> None:
+    kwargs: dict[str, object] = {
         "data": df,
-        "use_container_width": True,
+        "width": "stretch",
         "hide_index": True,
     }
-
     if height is not None:
         kwargs["height"] = height
-
     st.dataframe(**kwargs)
 
 
-def render_retention_chart(
-    df: pd.DataFrame,
-    title: str,
-):
-    scenario = scenario_column(df)
-    retention = retention_column(df)
+def format_count(value: float | int) -> str:
+    return f"{float(value):,.1f}"
 
-    if scenario is None or retention is None:
-        st.info(
-            "This artifact does not expose recognised "
-            "scenario/retention columns for charting."
-        )
-        return
 
-    chart = (
-        df[[scenario, retention]]
-        .dropna()
-        .copy()
-        .set_index(scenario)
+def metric_value(row: pd.Series, column: str, *, rate: bool = False) -> str:
+    if column not in row or pd.isna(row[column]):
+        return "Not available"
+    value = float(row[column])
+    return format_percentage(value) if rate else format_count(value)
+
+
+def scenario_name(row: pd.Series) -> str:
+    return f"{price_label(float(row['price_change']))} · {delivery_label(float(row['delivery_shift_days']))}"
+
+
+def scenario_options(registry: ScenarioRegistry) -> dict[str, tuple[float, int]]:
+    rows = sorted(
+        registry,
+        key=lambda row: (float(row["price_change"]), float(row["delivery_shift_days"])),
     )
+    return {
+        scenario_name(row): (
+            float(row["price_change"]),
+            int(row["delivery_shift_days"]),
+        )
+        for row in rows
+    }
 
-    st.subheader(title)
-    st.bar_chart(chart)
 
+def retention_chart(
+    df: pd.DataFrame,
+    label_column: str,
+    *,
+    x_label: str,
+) -> None:
+    view = df[[label_column, "mean"]].copy()
+    view["52-week retention"] = view["mean"] * 100
+    view = view.set_index(label_column)[["52-week retention"]]
+    st.bar_chart(view, x_label=x_label, y_label="Retention (%)")
 
-# ---------------------------------------------------------
-# Load evidence
-# ---------------------------------------------------------
 
 try:
     artifacts = load_artifacts()
-
-except ArtifactNotFoundError as exc:
-    st.error(
-        "The validated Phase 5 evidence package could not be loaded."
-    )
+    primary_evidence = build_primary_evidence(artifacts)
+    registry = ScenarioRegistry.from_primary_evidence(primary_evidence)
+except (ArtifactNotFoundError, ArtifactSchemaError, ValueError) as exc:
+    st.error("The validated Phase 5 evidence package could not be loaded.")
     st.code(str(exc))
     st.stop()
 
 
-canonical = artifacts["canonical_results"]
-robustness = artifacts["robustness"]
-claims = artifacts["claim_boundaries"]
+st.title("SME Microsimulation")
+st.caption("Exploratory scenario analysis from the validated Phase 5 evidence package")
 
-baseline = baseline_retention(canonical)
-
-
-# ---------------------------------------------------------
-# Header
-# ---------------------------------------------------------
-
-st.title(
-    "Lightweight Agent-Based Behavioural Microsimulation"
-)
-
-st.caption(
-    "Repeat-purchase and retention scenario analysis "
-    "for Malaysian e-commerce SME decision support"
-)
-
-st.warning(
-    "This prototype presents exploratory simulation evidence. "
-    "It does not predict Malaysian customer behaviour, establish "
-    "causal effects, estimate Malaysian price elasticity, or "
-    "recommend an optimal business strategy."
-)
-
-
-# ---------------------------------------------------------
-# Sidebar
-# ---------------------------------------------------------
-
-st.sidebar.header("Evidence Explorer")
-
+st.sidebar.header("Explore")
 page = st.sidebar.radio(
     "View",
     [
-        "Overview",
-        "Primary Scenarios",
-        "Price Robustness",
-        "Delivery Robustness",
-        "Opportunity Robustness",
+        "Scenario Explorer",
+        "Compare Scenarios",
+        "Results & Trends",
+        "How the Model Works",
+        "Robustness Analysis",
         "Monte Carlo Stability",
-        "Research Boundaries",
+        "Evidence Boundaries",
         "RQ / RO Traceability",
         "Reproducibility",
     ],
 )
-
 st.sidebar.divider()
-
-st.sidebar.caption(
-    "Evidence source: validated Phase 5F synthesis package"
-)
-
-st.sidebar.caption(
-    "Final Monte Carlo seed count: 30"
-)
+st.sidebar.caption("Evidence source: completed Phase 5F synthesis")
+st.sidebar.caption("The interface reads results; it does not run simulations.")
 
 
-# ---------------------------------------------------------
-# Overview
-# ---------------------------------------------------------
-
-if page == "Overview":
-
-    st.header("Research Evidence Overview")
-
-    col1, col2, col3, col4 = st.columns(4)
-
-    col1.metric(
-        "Baseline 52-week retention",
-        percentage(baseline),
+if page == "Scenario Explorer":
+    st.header("Scenario Explorer")
+    st.markdown(
+        "Explore how different price and delivery assumptions behave within the "
+        "validated behavioural microsimulation."
     )
 
-    col2.metric(
-        "Research population",
-        "10,000",
-    )
+    controls, context = st.columns([1, 1])
+    with controls:
+        price = st.selectbox(
+            "Price assumption",
+            registry.available_price_changes(),
+            index=2,
+            format_func=price_label,
+        )
+        delivery_choices = registry.available_delivery_shifts(price)
+        delivery = st.selectbox(
+            "Delivery assumption",
+            delivery_choices,
+            index=delivery_choices.index(0),
+            format_func=delivery_label,
+        )
+    with context:
+        st.markdown("**Reference condition**")
+        st.write("No price change · No delivery change")
+        st.caption(
+            "Only combinations already evaluated in the validated 13-scenario "
+            "Phase 5D design are available."
+        )
 
-    col3.metric(
-        "Monte Carlo seeds",
-        "30",
-    )
-
-    col4.metric(
-        "Primary scenarios",
-        "13",
-    )
+    selected = registry.get(price, delivery)
+    comparison = registry.compare_to_baseline(price, delivery)
 
     st.divider()
+    st.subheader("Simulated outcome")
+    col1, col2, col3, col4 = st.columns(4)
+    col1.metric("52-week retention", format_percentage(comparison.selected_retention))
+    col2.metric("Reference retention", format_percentage(comparison.baseline_retention))
+    col3.metric(
+        "Absolute change",
+        format_percentage_points(comparison.percentage_point_change),
+    )
+    col4.metric("Relative change", format_relative_change(comparison.relative_change))
 
-    st.subheader("Canonical Findings")
+    st.subheader("Secondary outcomes")
+    sec1, sec2, sec3 = st.columns(3)
+    sec1.metric(
+        "Repeat purchases / customer",
+        metric_value(selected, "purchases_per_customer_mean"),
+    )
+    sec2.metric(
+        "Opportunity conversion",
+        metric_value(selected, "opportunity_conversion_rate_mean", rate=True),
+    )
+    sec3.metric(
+        "Retained customers",
+        metric_value(selected, "retained_customer_count_mean"),
+    )
+    sec4, sec5, sec6 = st.columns(3)
+    sec4.metric(
+        "Mean repeat purchases",
+        metric_value(selected, "total_repeat_purchases_mean"),
+    )
+    sec5.metric(
+        "Opportunities / customer",
+        metric_value(selected, "opportunities_per_customer_mean"),
+    )
+    sec6.metric(
+        "Repeat intensity among retained",
+        metric_value(
+            selected,
+            "mean_repeat_purchases_among_retained_customers_mean",
+        ),
+    )
 
+    st.subheader("What does this scenario show?")
+    st.markdown(interpret_scenario(comparison))
+
+    with st.expander("Advanced assumptions"):
+        price_uncertainty = artifacts["price_uncertainty"]
+        opportunity = artifacts["opportunity_robustness"]
+        assert isinstance(price_uncertainty, pd.DataFrame)
+        assert isinstance(opportunity, pd.DataFrame)
+
+        st.markdown(
+            "**Price sensitivity.** CENTRAL (θ = -2.5) is the primary "
+            "literature-informed assumption. It is not known to be the most "
+            "accurate representation of Malaysian behaviour."
+        )
+        assumptions = (
+            price_uncertainty[["theta_price_id", "theta_price_value"]]
+            .drop_duplicates()
+            .sort_values("theta_price_value", ascending=False)
+        )
+        show_dataframe(assumptions)
+        st.markdown(
+            "**Opportunity process.** The primary research assumption is "
+            "shifted_c7_m30; the remaining tested regimes are robustness "
+            "assumptions, not ranked alternatives."
+        )
+        regimes = sorted(opportunity["opportunity_regime_id"].dropna().unique())
+        st.write(", ".join(str(item) for item in regimes))
+
+    with st.expander("Technical details"):
+        st.write(f"Scenario ID: {selected['scenario_id']}")
+        show_dataframe(pd.DataFrame([selected]))
+
+
+elif page == "Compare Scenarios":
+    st.header("Compare Scenarios")
+    st.write("Compare validated conditions without ranking them as better or worse.")
+    options = scenario_options(registry)
+    labels = list(options)
+    left, right = st.columns(2)
+    with left:
+        label_a = st.selectbox(
+            "Scenario A",
+            labels,
+            index=labels.index("No price change · No delivery change"),
+        )
+    with right:
+        label_b = st.selectbox(
+            "Scenario B",
+            labels,
+            index=labels.index("10% lower · No delivery change"),
+        )
+
+    rows: list[dict[str, object]] = []
+    for label in (label_a, label_b):
+        price, delivery = options[label]
+        row = registry.get(price, delivery)
+        comparison = registry.compare_to_baseline(price, delivery)
+        rows.append(
+            {
+                "Scenario": label,
+                "52-week retention": comparison.selected_retention,
+                "Change vs reference (pp)": comparison.percentage_point_change,
+                "Purchases / customer": row.get("purchases_per_customer_mean"),
+                "Opportunity conversion": row.get("opportunity_conversion_rate_mean"),
+                "Scenario ID": row["scenario_id"],
+            }
+        )
+    comparison_df = pd.DataFrame(rows)
+    st.bar_chart(
+        comparison_df.set_index("Scenario")[["52-week retention"]],
+        y_label="Retention proportion",
+    )
+    display = comparison_df.copy()
+    display["52-week retention"] = display["52-week retention"].map(format_percentage)
+    display["Change vs reference (pp)"] = display[
+        "Change vs reference (pp)"
+    ].map(format_percentage_points)
+    show_dataframe(display)
+    delta = float(comparison_df.iloc[1]["52-week retention"]) - float(
+        comparison_df.iloc[0]["52-week retention"]
+    )
+    relation = "unchanged" if abs(delta) < 1e-15 else ("higher" if delta > 0 else "lower")
+    st.caption(
+        f"Scenario B retention is {relation} relative to Scenario A. "
+        "This is a descriptive, model-conditional comparison."
+    )
+
+
+elif page == "Results & Trends":
+    st.header("Results & Trends")
+    st.caption("Means across 30 frozen Monte Carlo seeds; no new model runs are performed.")
+
+    price_axis = artifacts["price_axis"].copy()
+    delivery_axis = artifacts["delivery_axis"].copy()
+    joint = artifacts["joint_conditions"].copy()
+    assert isinstance(price_axis, pd.DataFrame)
+    assert isinstance(delivery_axis, pd.DataFrame)
+    assert isinstance(joint, pd.DataFrame)
+
+    price_axis["Price assumption"] = price_axis["price_change"].map(price_label)
+    delivery_axis["Delivery assumption"] = delivery_axis[
+        "delivery_shift_days"
+    ].map(delivery_label)
+    joint["Condition"] = joint.apply(scenario_name, axis=1)
+
+    tab_price, tab_delivery, tab_joint = st.tabs(
+        ["Price axis", "Delivery axis", "Selected joint conditions"]
+    )
+    with tab_price:
+        retention_chart(price_axis, "Price assumption", x_label="Price assumption")
+        show_dataframe(price_axis)
+        st.caption(
+            "These outcomes are conditional on θ_price = -2.5, a "
+            "literature-informed scenario assumption—not a Malaysian elasticity."
+        )
+    with tab_delivery:
+        retention_chart(
+            delivery_axis,
+            "Delivery assumption",
+            x_label="Delivery assumption",
+        )
+        show_dataframe(delivery_axis)
+        st.caption(
+            "The 52-week retention outcome was unchanged across these primary "
+            "delivery shifts under the central delivery coefficient."
+        )
+    with tab_joint:
+        retention_chart(joint, "Condition", x_label="Validated joint condition")
+        show_dataframe(joint)
+        st.caption(
+            "These four conditions are selected corners, not a complete "
+            "price × delivery response surface."
+        )
+
+    st.info(
+        "Weekly trajectories are not presented because they are not available "
+        "consistently across all validated primary scenario evidence. No missing "
+        "trajectory is simulated or fabricated for this interface."
+    )
+
+
+elif page == "How the Model Works":
+    st.header("How the Model Works")
+    st.write(
+        "The engine represents persistent customers and advances them through "
+        "continuous event time. Results are then aggregated into 52 weekly "
+        "reporting periods."
+    )
+    st.code(
+        """CustomerAgent
+    ↓
+Eligibility
+    ↓
+Purchase opportunity
+    ↓
+Price exposure + lagged delivery state
+    ↓
+Utility / conditional purchase probability
+    ↓
+Bernoulli purchase decision
+    ↓
+If purchased: purchase record + future delivery event
+    ↓
+Delivery updates lagged customer state
+    ↓
+Later eligible opportunity"""
+    )
+    st.markdown(
+        """
+- Eligibility, opportunity, and purchase are distinct events.
+- Lagged delivery experience can affect only later purchase opportunities.
+- Missing delivery experience remains distinct from an observed on-time delivery.
+- Agents persist over time; there is no customer acquisition in this experiment.
+- Aggregate retention emerges from repeated stochastic micro-decisions.
+"""
+    )
+    st.warning(
+        "The engine does not model 52 independent weekly purchase decisions. "
+        "Weekly periods are reporting bins over continuous-time events."
+    )
+
+
+elif page == "Robustness Analysis":
+    st.header("Robustness Analysis")
+    tab_price, tab_delivery, tab_opportunity = st.tabs(
+        ["Price sensitivity", "Delivery sensitivity", "Opportunity process"]
+    )
+    with tab_price:
+        price_uncertainty = artifacts["price_uncertainty"]
+        assert isinstance(price_uncertainty, pd.DataFrame)
+        st.markdown(
+            "**Finding:** price direction remained stable across LOW, CENTRAL, "
+            "and HIGH assumptions, while magnitude changed materially."
+        )
+        st.caption(
+            "LOW/CENTRAL/HIGH are discrete literature-informed assumptions. "
+            "They are not probability levels and are not ranked."
+        )
+        show_dataframe(price_uncertainty)
+    with tab_delivery:
+        delivery_uncertainty = artifacts["delivery_uncertainty"]
+        assert isinstance(delivery_uncertainty, pd.DataFrame)
+        st.markdown(
+            "**Finding:** The primary 52-week retention outcome remained "
+            "unchanged within the tested delivery coefficient/scenario envelope."
+        )
+        st.caption(
+            "Small secondary-outcome differences remain visible below. This "
+            "does not mean that delivery does not matter in real customer behaviour."
+        )
+        show_dataframe(delivery_uncertainty)
+    with tab_opportunity:
+        opportunity = artifacts["opportunity_robustness"]
+        assert isinstance(opportunity, pd.DataFrame)
+        st.markdown(
+            "**Finding:** tested price-direction contrasts persisted across all "
+            "four opportunity regimes, while magnitudes varied modestly."
+        )
+        st.caption(
+            "Each regime has its own calibrated alpha. The regimes are structural "
+            "robustness assumptions and are not ranked."
+        )
+        show_dataframe(opportunity)
+
+    st.divider()
+    st.subheader("Canonical finding classifications")
+    robustness = artifacts["robustness"]
+    assert isinstance(robustness, pd.DataFrame)
     show_dataframe(robustness)
 
-    st.info(
-        "Price direction was robust within the tested assumptions, "
-        "while the magnitude of the price response remained "
-        "parameter-sensitive."
-    )
-
-    st.info(
-        "Delivery shifts produced no change in the primary 52-week "
-        "retention outcome across the approved delivery coefficient "
-        "set. This is a model-conditional null result, not evidence "
-        "that delivery is irrelevant in real e-commerce behaviour."
-    )
-
-    st.subheader("Canonical Results")
-
-    show_dataframe(canonical)
-
-
-# ---------------------------------------------------------
-# Primary scenario explorer
-# ---------------------------------------------------------
-
-elif page == "Primary Scenarios":
-
-    st.header("Primary Phase 5D Scenarios")
-
-    tab1, tab2, tab3 = st.tabs(
-        [
-            "Price",
-            "Delivery",
-            "Selected Joint Conditions",
-        ]
-    )
-
-    with tab1:
-        price = artifacts.get("price_axis")
-
-        if isinstance(price, pd.DataFrame):
-            render_retention_chart(
-                price,
-                "Mean 52-week retention by price scenario",
-            )
-
-            show_dataframe(price)
-
-        else:
-            st.info("Price-axis artifact is unavailable.")
-
-    with tab2:
-        delivery = artifacts.get("delivery_axis")
-
-        if isinstance(delivery, pd.DataFrame):
-            render_retention_chart(
-                delivery,
-                "Mean 52-week retention by delivery scenario",
-            )
-
-            show_dataframe(delivery)
-
-            st.caption(
-                "The primary delivery-axis scenarios produced "
-                "identical mean retention under the central "
-                "delivery coefficient."
-            )
-
-        else:
-            st.info("Delivery-axis artifact is unavailable.")
-
-    with tab3:
-        joint = artifacts.get("joint_conditions")
-
-        if isinstance(joint, pd.DataFrame):
-            render_retention_chart(
-                joint,
-                "Selected joint price/delivery conditions",
-            )
-
-            show_dataframe(joint)
-
-        else:
-            st.info(
-                "Selected joint-condition artifact is unavailable."
-            )
-
-
-# ---------------------------------------------------------
-# Price uncertainty
-# ---------------------------------------------------------
-
-elif page == "Price Robustness":
-
-    st.header("Price-Sensitivity Robustness")
-
-    price_uncertainty = artifacts.get("price_uncertainty")
-
-    if not isinstance(price_uncertainty, pd.DataFrame):
-        st.info(
-            "Price-uncertainty artifact is unavailable."
-        )
-        st.stop()
-
-    st.markdown(
-        """
-The LOW, CENTRAL and HIGH price coefficients are **scenario
-assumptions**, not probability-weighted estimates of Malaysian
-consumer behaviour.
-
-The purpose of this analysis is to determine whether the qualitative
-scenario pattern depends on the assumed price sensitivity.
-"""
-    )
-
-    theta_col = find_column(
-        price_uncertainty,
-        [
-            "theta_price",
-            "theta_price_value",
-            "price_sensitivity",
-        ],
-        required=False,
-    )
-
-    scenario = scenario_column(price_uncertainty)
-    retention = retention_column(price_uncertainty)
-
-    if theta_col is not None:
-        values = list(
-            price_uncertainty[theta_col]
-            .dropna()
-            .unique()
-        )
-
-        selected = st.selectbox(
-            "Price sensitivity assumption",
-            values,
-        )
-
-        view = price_uncertainty[
-            price_uncertainty[theta_col] == selected
-        ]
-
-    else:
-        view = price_uncertainty
-
-    if scenario is not None and retention is not None:
-        chart = (
-            view[[scenario, retention]]
-            .dropna()
-            .set_index(scenario)
-        )
-
-        st.bar_chart(chart)
-
-    show_dataframe(view)
-
-    st.success(
-        "Within the tested parameter set, lower-price scenarios "
-        "consistently increased simulated retention and higher-price "
-        "scenarios consistently decreased it. The magnitude changed "
-        "substantially with the assumed coefficient."
-    )
-
-
-# ---------------------------------------------------------
-# Delivery uncertainty
-# ---------------------------------------------------------
-
-elif page == "Delivery Robustness":
-
-    st.header("Delivery-Sensitivity Robustness")
-
-    delivery_uncertainty = artifacts.get(
-        "delivery_uncertainty"
-    )
-
-    if not isinstance(delivery_uncertainty, pd.DataFrame):
-        st.info(
-            "Delivery-uncertainty artifact is unavailable."
-        )
-        st.stop()
-
-    st.markdown(
-        """
-Phase 5E evaluated all approved delivery-coefficient assumptions.
-
-The primary 52-week retention outcome remained unchanged for the
-tested ±5-day delivery scenarios. Small secondary purchase and
-conversion effects may still be present in the evidence table.
-"""
-    )
-
-    coefficient = find_column(
-        delivery_uncertainty,
-        [
-            "theta_delivery",
-            "delivery_coefficient",
-            "delivery_sensitivity_value",
-            "coefficient_value",
-        ],
-        required=False,
-    )
-
-    if coefficient is not None:
-        values = list(
-            delivery_uncertainty[coefficient]
-            .dropna()
-            .unique()
-        )
-
-        selected = st.selectbox(
-            "Delivery coefficient",
-            values,
-        )
-
-        view = delivery_uncertainty[
-            delivery_uncertainty[coefficient] == selected
-        ]
-
-    else:
-        view = delivery_uncertainty
-
-    show_dataframe(view)
-
-    st.warning(
-        "Interpretation boundary: this result means that the "
-        "implemented delivery mechanism did not materially change "
-        "52-week retention within the tested parameter/scenario "
-        "envelope. It does not establish that delivery performance "
-        "does not affect real customers."
-    )
-
-
-# ---------------------------------------------------------
-# Opportunity robustness
-# ---------------------------------------------------------
-
-elif page == "Opportunity Robustness":
-
-    st.header("Opportunity-Process Robustness")
-
-    opportunity = artifacts.get(
-        "opportunity_robustness"
-    )
-
-    if not isinstance(opportunity, pd.DataFrame):
-        st.info(
-            "Opportunity-robustness artifact is unavailable."
-        )
-        st.stop()
-
-    regime = find_column(
-        opportunity,
-        [
-            "opportunity_regime",
-            "opportunity_regime_id",
-            "regime",
-        ],
-        required=False,
-    )
-
-    if regime is not None:
-        selected = st.selectbox(
-            "Opportunity regime",
-            list(
-                opportunity[regime]
-                .dropna()
-                .unique()
-            ),
-        )
-
-        view = opportunity[
-            opportunity[regime] == selected
-        ]
-
-    else:
-        view = opportunity
-
-    show_dataframe(view)
-
-    st.info(
-        "The tested opportunity processes changed effect magnitude "
-        "modestly but did not reverse the tested price-scenario "
-        "direction. The regimes are not ranked."
-    )
-
-
-# ---------------------------------------------------------
-# Monte Carlo stability
-# ---------------------------------------------------------
 
 elif page == "Monte Carlo Stability":
-
     st.header("Monte Carlo Stability")
-
-    stability = artifacts.get("monte_carlo")
-
-    if not isinstance(stability, pd.DataFrame):
-        st.info(
-            "Phase 5C stability artifact is unavailable."
-        )
-        st.stop()
-
+    stability = artifacts["monte_carlo"]
+    assert isinstance(stability, pd.DataFrame)
+    final_decision = int(stability["final_seed_decision"].dropna().iloc[0])
+    first, second = st.columns(2)
+    first.metric("Final seed count", str(final_decision))
+    second.metric(
+        "Extension to 40",
+        "Not required" if not stability["extend_to_40"].astype(bool).any() else "Required",
+    )
+    st.write(
+        "Thirty seeds were selected using the predeclared precision and drift "
+        "stopping criteria. The extension to 40 seeds was not required."
+    )
+    chart = (
+        stability[["quantity", "checkpoint_n", "mcse"]]
+        .pivot(index="checkpoint_n", columns="quantity", values="mcse")
+        .sort_index()
+    )
+    st.line_chart(chart, x_label="Seed checkpoint", y_label="Monte Carlo standard error")
     show_dataframe(stability)
 
-    checkpoint = find_column(
-        stability,
-        [
-            "checkpoint",
-            "seed_count",
-            "n",
-        ],
-        required=False,
+
+elif page == "Evidence Boundaries":
+    st.header("Evidence Boundaries")
+    st.write(
+        "The evidence package separates claims supported by the experiments "
+        "from claims the study does not establish."
+    )
+    claims = artifacts["claim_boundaries"]
+    assert isinstance(claims, pd.DataFrame)
+    support_values = claims["evidence_support"].astype(str).str.upper()
+    supported = claims[support_values.str.contains("SUPPORT") & ~support_values.str.contains("NOT")]
+    unsupported = claims[~claims.index.isin(supported.index)]
+    left, right = st.columns(2)
+    with left:
+        st.subheader("Supported within the model")
+        show_dataframe(supported)
+    with right:
+        st.subheader("Not established")
+        show_dataframe(unsupported)
+    st.warning(
+        "The results do not predict Malaysian behaviour, establish causal "
+        "effects, estimate Malaysian price elasticity, identify an optimal price "
+        "or delivery target, or recommend a universal SME strategy."
     )
 
-    if checkpoint is not None:
-        numeric = stability.select_dtypes(
-            include="number"
-        ).copy()
-
-        if checkpoint in numeric.columns:
-            numeric = numeric.set_index(checkpoint)
-
-        if not numeric.empty:
-            st.line_chart(numeric)
-
-    st.success(
-        "The predeclared Phase 5C precision and drift criteria "
-        "were satisfied at 30 seeds, so the extension to 40 seeds "
-        "was not executed."
-    )
-
-
-# ---------------------------------------------------------
-# Claim boundaries
-# ---------------------------------------------------------
-
-elif page == "Research Boundaries":
-
-    st.header("Evidence and Claim Boundaries")
-
-    st.markdown(
-        """
-The dashboard intentionally separates **what the experiments
-demonstrate** from claims that the study does **not** establish.
-"""
-    )
-
-    show_dataframe(claims)
-
-    st.subheader("Important interpretation limits")
-
-    st.markdown(
-        """
-- Results are conditional on the implemented simulation structure.
-- Olist is Brazilian proxy data, not a Malaysian behavioural sample.
-- Price-sensitivity values used in Phase 5 are scenario assumptions,
-  not Malaysian elasticity estimates.
-- Scenario differences are not causal treatment effects.
-- The framework does not identify an optimal business strategy.
-- The delivery null should not be generalized to real-world customer
-  behaviour outside the tested model envelope.
-"""
-    )
-
-
-# ---------------------------------------------------------
-# RQ / RO
-# ---------------------------------------------------------
 
 elif page == "RQ / RO Traceability":
+    st.header("RQ / RO Traceability")
+    traceability = artifacts["rq_traceability"]
+    assert isinstance(traceability, pd.DataFrame)
+    st.caption("Authoritative wording and evidence mappings from the Phase 5F package.")
+    show_dataframe(traceability, height=600)
 
-    st.header("Research Question / Objective Traceability")
-
-    traceability = artifacts.get(
-        "rq_traceability"
-    )
-
-    if isinstance(traceability, pd.DataFrame):
-        show_dataframe(
-            traceability,
-            height=600,
-        )
-
-    else:
-        st.info(
-            "RQ/RO traceability artifact is unavailable."
-        )
-
-
-# ---------------------------------------------------------
-# Reproducibility
-# ---------------------------------------------------------
 
 elif page == "Reproducibility":
+    st.header("Reproducibility")
+    manifest = artifacts["reproducibility_manifest"]
+    assert isinstance(manifest, dict)
 
-    st.header("Reproducibility Evidence")
-
-    manifest = artifacts.get(
-        "reproducibility_manifest"
+    population = manifest.get("population", {})
+    config = manifest.get("phase5_config", {})
+    col1, col2, col3 = st.columns(3)
+    col1.metric(
+        "Research population",
+        str(population.get("population_id", population.get("id", "Phase 5 population"))),
     )
+    col2.metric("Final seed count", str(manifest["final_seed_count"]))
+    col3.metric("Reconciliation", str(manifest["reconciliation_status"]))
 
-    if isinstance(manifest, dict):
-
+    details = pd.DataFrame(
+        [
+            ["Population identity hash", population.get("population_identity_sha256", "Not recorded")],
+            ["Population artifact hash", population.get("population_artifact_sha256", "Not recorded")],
+            ["Phase 5 config", config.get("sha256", "Not recorded")],
+            ["Engine config hash", manifest.get("engine_config_sha256", "Available in manifest")],
+            ["Phase 5D manifest", str(manifest.get("phase5d_manifest", ""))],
+            ["Phase 5E manifest", str(manifest.get("phase5e_manifest", ""))],
+            ["Protected hashes", str(manifest.get("protected_hash_verification", ""))],
+        ],
+        columns=["Item", "Evidence"],
+    )
+    show_dataframe(details)
+    with st.expander("Raw reproducibility manifest"):
         st.json(manifest)
 
-    else:
-        st.info(
-            "Reproducibility manifest is unavailable."
-        )
-
-    st.subheader("Research implementation status")
-
-    status = pd.DataFrame(
-        [
-            ["Phase 5C", "Monte Carlo stability", "Complete"],
-            ["Phase 5D", "Primary experiments", "Complete"],
-            ["Phase 5E", "Robustness / uncertainty", "Complete"],
-            ["Phase 5F", "Canonical synthesis", "Complete"],
-            [
-                "Phase 4D",
-                "Performance certification",
-                "PASS_WITH_PERFORMANCE_LIMITATION",
-            ],
-        ],
-        columns=[
-            "Phase",
-            "Purpose",
-            "Status",
-        ],
-    )
-
-    show_dataframe(status)
-
-
-# ---------------------------------------------------------
-# Footer
-# ---------------------------------------------------------
 
 st.divider()
-
 st.caption(
-    "Master in Artificial Intelligence research prototype. "
-    "Dashboard values are loaded from the validated Phase 5F "
-    "evidence package rather than recomputed interactively."
+    "Exploratory research prototype. Olist provides Brazilian proxy evidence; "
+    "the interface does not forecast Malaysian customer behaviour or recommend "
+    "a business strategy."
 )

@@ -13,6 +13,10 @@ class ArtifactNotFoundError(FileNotFoundError):
     """Raised when a required validated research artifact is unavailable."""
 
 
+class ArtifactSchemaError(ValueError):
+    """Raised when validated evidence does not satisfy the UI contract."""
+
+
 PHASE5_ARTIFACTS = {
     "canonical_results": (
         "outputs/synthesis/phase5_canonical_results.csv"
@@ -60,6 +64,51 @@ REQUIRED_UI_ARTIFACTS = {
 }
 
 
+CSV_SCHEMA: dict[str, set[str]] = {
+    "canonical_results": {"table_id", "scenario_id", "mean"},
+    "robustness": {
+        "finding_id", "construct", "finding", "primary_evidence",
+        "robustness_evidence", "status",
+    },
+    "claim_boundaries": {
+        "claim_id", "evidence_support", "claim", "evidence", "boundary",
+    },
+    "rq_traceability": {
+        "rq_id", "research_question", "ro_id", "research_objective",
+        "evidence_source", "relevant_phase", "demonstrated",
+        "remaining_limitation",
+    },
+    "monte_carlo": {
+        "quantity", "checkpoint_n", "mean", "sd", "mcse",
+        "precision_pass", "drift_pass", "final_seed_decision",
+        "extend_to_40",
+    },
+    "price_axis": {
+        "scenario_id", "price_change", "delivery_shift_days", "mean",
+        "purchases_per_customer_mean", "opportunity_conversion_rate_mean",
+    },
+    "delivery_axis": {
+        "scenario_id", "price_change", "delivery_shift_days", "mean",
+        "purchases_per_customer_mean", "opportunity_conversion_rate_mean",
+    },
+    "joint_conditions": {
+        "scenario_id", "price_change", "delivery_shift_days", "mean",
+        "purchases_per_customer_mean", "opportunity_conversion_rate_mean",
+    },
+    "price_uncertainty": {
+        "analytical_cell_id", "theta_price_id", "theta_price_value",
+        "price_change", "delivery_shift_days", "mean",
+    },
+    "delivery_uncertainty": {
+        "analytical_cell_id", "delivery_sensitivity_id", "price_change",
+        "delivery_shift_days", "mean",
+    },
+    "opportunity_robustness": {
+        "analytical_cell_id", "opportunity_regime_id", "context_id", "mean",
+    },
+}
+
+
 def artifact_paths(project_root: Path) -> dict[str, Path]:
     project_root = Path(project_root)
 
@@ -83,9 +132,43 @@ def validate_required_artifacts(
 
     if missing:
         raise ArtifactNotFoundError(
-            "Required research artifact(s) not found:\n"
+            "Required Phase 5 evidence artifact(s) not found:\n"
             + "\n".join(missing)
         )
+
+
+def validate_artifact_schemas(
+    artifacts: dict[str, pd.DataFrame | dict],
+) -> None:
+    """Validate the evidence package without changing or recomputing it."""
+    for name, required_columns in CSV_SCHEMA.items():
+        if name not in artifacts:
+            continue
+        value = artifacts[name]
+        if not isinstance(value, pd.DataFrame):
+            raise ArtifactSchemaError(f"{name} must be a CSV table")
+        missing = sorted(required_columns.difference(value.columns))
+        if missing:
+            raise ArtifactSchemaError(
+                f"{name} is missing required columns: {missing}"
+            )
+
+    if "reproducibility_manifest" in artifacts:
+        manifest = artifacts["reproducibility_manifest"]
+        if not isinstance(manifest, dict):
+            raise ArtifactSchemaError(
+                "reproducibility_manifest must be a JSON object"
+            )
+        required_manifest = {
+            "final_seed_count", "population", "phase5_config",
+            "phase5d_manifest", "phase5e_manifest", "reconciliation_status",
+        }
+        missing = sorted(required_manifest.difference(manifest))
+        if missing:
+            raise ArtifactSchemaError(
+                "reproducibility_manifest is missing required keys: "
+                f"{missing}"
+            )
 
 
 def load_phase5_artifacts(
@@ -95,17 +178,8 @@ def load_phase5_artifacts(
 ) -> dict[str, pd.DataFrame | dict]:
     paths = artifact_paths(project_root)
 
-    required_keys = (
-        REQUIRED_UI_ARTIFACTS
-        if required_only
-        else set()
-    )
-
-    if required_only:
-        validate_required_artifacts(
-            paths,
-            required_keys,
-        )
+    required_keys = REQUIRED_UI_ARTIFACTS if required_only else set(paths)
+    validate_required_artifacts(paths, required_keys)
 
     artifacts: dict[str, pd.DataFrame | dict] = {}
 
@@ -123,11 +197,7 @@ def load_phase5_artifacts(
             ) as handle:
                 artifacts[name] = json.load(handle)
 
-    if not required_only:
-        validate_required_artifacts(
-            paths,
-            REQUIRED_UI_ARTIFACTS,
-        )
+    validate_artifact_schemas(artifacts)
 
     return artifacts
 

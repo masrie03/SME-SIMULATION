@@ -77,6 +77,21 @@ python -m pip install -e ".[dev]"
 pytest -v
 ```
 
+## Run the exploratory evidence prototype
+
+The Streamlit prototype reads the completed, validated Phase 5 evidence
+package. It does not invoke the simulator or generate new research results.
+
+```bash
+streamlit run streamlit_app.py
+```
+
+Use the Scenario Explorer for the 13 validated primary conditions, then open
+the Research Evidence sections for robustness, Monte Carlo stability, claim
+boundaries, RQ/RO traceability, and reproducibility metadata. The interface is
+an exploratory decision-support prototype, not a Malaysian forecast,
+optimisation tool, or business recommendation system.
+
 ## Run the approved Phase 4B calibration bridge
 
 ```bash
