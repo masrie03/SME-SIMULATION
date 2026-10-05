@@ -6,6 +6,8 @@ from dataclasses import asdict, dataclass
 from hashlib import sha256
 import argparse
 import json
+import math
+import numbers
 from pathlib import Path
 from types import MappingProxyType
 from typing import Mapping
@@ -19,6 +21,7 @@ from sme_sim.simulation.atomic_io import atomic_write_dataframe_csv, atomic_writ
 from sme_sim.simulation.decision_runtime import ScenarioInputs
 from sme_sim.simulation.engine import prepare_simulation_run, run_simulation
 from sme_sim.simulation.engine_config import TraceLevel
+from sme_sim.simulation.handoff import validate_output_isolation
 from sme_sim.simulation.phase5c_runner import (
     Phase5CExecutionContext,
     load_phase5c_config,
@@ -173,6 +176,14 @@ def _hashes(root: Path, protected: Mapping[str, Mapping[str, str]]) -> dict[str,
     return observed
 
 
+def validate_phase6a_output_isolation(
+    outputs: tuple[Path, ...], protected_inputs: tuple[Path, ...]
+) -> None:
+    """Reject direct or filesystem-level aliasing of generated and frozen evidence."""
+
+    validate_output_isolation(outputs, protected_inputs)
+
+
 def _prepare_context(root: Path, config: Phase6AConfig) -> Phase5CExecutionContext:
     phase5c = load_phase5c_config(root / "configs/phase5c_seed_stability.yaml")
     context = prepare_phase5c_execution(root, phase5c)
@@ -284,6 +295,26 @@ def summarize_time_to_first_repeat(values):
     return summarize(values)
 
 
+def _build_history_comparison(
+    evidence: Mapping[str, object], simulated: list[dict[str, object]]
+) -> pd.DataFrame:
+    history = evidence["history_state_comparison"].copy()
+    gaps = [
+        item["history_state"]["returning"]["repeat_rate"]
+        - item["history_state"]["first_purchase"]["repeat_rate"]
+        for item in simulated
+    ]
+    gap_row = {
+        "history_state": "returning_minus_first_purchase",
+        "empirical_repeat_rate": evidence["empirical_history_gap"],
+        "simulation_mean_repeat_rate": evidence["simulation_mean_history_gap"],
+        "simulation_sd_repeat_rate": np.std(gaps, ddof=1) if len(gaps) > 1 else 0.0,
+        "gap_difference_simulation_minus_empirical": evidence["history_gap_discrepancy"],
+        "absolute_gap_discrepancy": abs(float(evidence["history_gap_discrepancy"])),
+    }
+    return pd.concat([history, pd.DataFrame([gap_row])], ignore_index=True, sort=False)
+
+
 def run_phase6a(
     repository_root: Path,
     config_path: Path,
@@ -308,6 +339,10 @@ def run_phase6a(
     run_one = _production_run_one(context, config, provenance, baseline)
     selected = config.seeds if seeds is None else seeds
     outputs = {name: root / value for name, value in config.outputs.items()}
+    validate_phase6a_output_isolation(
+        tuple(outputs.values()),
+        tuple(root / str(spec["path"]) for spec in config.protected_inputs.values()),
+    )
     campaign_started = time.perf_counter()
     payloads = execute_resumable_validation(outputs["run_directory"], selected, provenance, run_one)
     if not finalize:
@@ -352,16 +387,7 @@ def run_phase6a(
             "simulation_mean": evidence["simulated_time_summary"][metric],
             "absolute_difference": evidence["simulated_time_summary"][metric] - evidence["empirical_time_summary"][metric],
         }
-    history = evidence["history_state_comparison"].copy()
-    history.loc[len(history)] = {
-        "history_state": "returning_minus_first_purchase",
-        "empirical_repeat_rate": evidence["empirical_history_gap"],
-        "simulation_mean_repeat_rate": evidence["simulation_mean_history_gap"],
-        "simulation_sd_repeat_rate": np.std([
-            item["history_state"]["returning"]["repeat_rate"] - item["history_state"]["first_purchase"]["repeat_rate"]
-            for item in simulated
-        ], ddof=1),
-    }
+    history = _build_history_comparison(evidence, simulated)
     empirical_frame = _empirical_output(empirical)
     simulated_frame = _simulated_output(simulated)
     atomic_write_dataframe_csv(outputs["empirical_patterns"], empirical_frame)
@@ -394,7 +420,23 @@ def run_phase6a(
 
 def _render_report(comparison, history, evidence, manifest) -> str:
     def table(frame):
-        return frame.to_markdown(index=False, floatfmt=".8f")
+        def cell(value) -> str:
+            if value is None or (not isinstance(value, str) and pd.isna(value)):
+                return ""
+            if isinstance(value, numbers.Real) and not isinstance(value, (bool, numbers.Integral)):
+                return f"{float(value):.8f}" if math.isfinite(float(value)) else str(value)
+            return str(value).replace("|", "\\|").replace("\n", " ")
+
+        columns = [str(column).replace("|", "\\|") for column in frame.columns]
+        lines = [
+            "| " + " | ".join(columns) + " |",
+            "| " + " | ".join("---" for _ in columns) + " |",
+        ]
+        lines.extend(
+            "| " + " | ".join(cell(value) for value in row) + " |"
+            for row in frame.itertuples(index=False, name=None)
+        )
+        return "\n".join(lines)
 
     return "\n".join([
         "# Phase 6A Pattern-Oriented Empirical Validation", "",

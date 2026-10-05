@@ -6,8 +6,11 @@ import pytest
 import yaml
 
 from sme_sim.simulation.phase6a_runner import (
+    _build_history_comparison,
+    _render_report,
     execute_resumable_validation,
     load_phase6a_config,
+    validate_phase6a_output_isolation,
 )
 
 
@@ -77,3 +80,60 @@ def test_phase6a_runs_are_atomic_resumable_and_exactly_bound(tmp_path: Path) -> 
     damaged.write_text("{}", encoding="utf-8")
     with pytest.raises(ValueError, match="incomplete or incompatible"):
         execute_resumable_validation(tmp_path, (51001, 51002), provenance, run_one)
+
+
+def test_phase6a_report_rendering_has_no_optional_tabulate_dependency() -> None:
+    comparison = __import__("pandas").DataFrame(
+        [{"pattern": "cumulative_repeat_rate", "value": 0.0123456789}]
+    )
+    history = __import__("pandas").DataFrame(
+        [{"history_state": "first_purchase", "repeat_rate_gap": -0.001}]
+    )
+    evidence = {"wasserstein_distance_days": 1.25, "jensen_shannon_divergence": 0.01}
+    manifest = {"seeds": list(range(51001, 51031))}
+
+    report = _render_report(comparison, history, evidence, manifest)
+
+    assert "| pattern | value |" in report
+    assert "| cumulative_repeat_rate | 0.01234568 |" in report
+    assert "| first_purchase | -0.00100000 |" in report
+
+
+def test_phase6a_outputs_cannot_alias_protected_inputs(tmp_path: Path) -> None:
+    protected = tmp_path / "protected.csv"
+    protected.write_text("frozen\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="aliases protected input"):
+        validate_phase6a_output_isolation(
+            (protected,),
+            (protected,),
+        )
+
+
+def test_history_comparison_reports_requested_gap_discrepancy() -> None:
+    evidence = {
+        "history_state_comparison": __import__("pandas").DataFrame(
+            [
+                {"history_state": "first_purchase", "empirical_repeat_rate": 0.01},
+                {"history_state": "returning", "empirical_repeat_rate": 0.05},
+            ]
+        ),
+        "empirical_history_gap": 0.04,
+        "simulation_mean_history_gap": 0.015,
+        "history_gap_discrepancy": -0.025,
+    }
+    simulated = [
+        {
+            "history_state": {
+                "first_purchase": {"repeat_rate": 0.01},
+                "returning": {"repeat_rate": 0.025},
+            }
+        }
+    ]
+
+    output = _build_history_comparison(evidence, simulated)
+    gap = output.loc[output["history_state"].eq("returning_minus_first_purchase")].iloc[0]
+
+    assert gap["empirical_repeat_rate"] == pytest.approx(0.04)
+    assert gap["simulation_mean_repeat_rate"] == pytest.approx(0.015)
+    assert gap["gap_difference_simulation_minus_empirical"] == pytest.approx(-0.025)
+    assert gap["absolute_gap_discrepancy"] == pytest.approx(0.025)
