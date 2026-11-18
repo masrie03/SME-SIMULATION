@@ -6,13 +6,19 @@ from dataclasses import dataclass
 from hashlib import sha256
 import os
 from pathlib import Path
-from typing import Mapping
+from typing import Mapping, Sequence
+
+import numpy as np
+import pandas as pd
 
 from sme_sim.config import load_yaml_config
 
 
 class ComparativeEvaluationConfigError(ValueError):
     """The comparative-evaluation contract is incomplete or altered."""
+
+
+COHORT_COMPARATOR_NAMESPACE = "comparative-cohort-bernoulli-v1"
 
 
 @dataclass(frozen=True)
@@ -236,3 +242,75 @@ def validate_output_isolation(root: Path, config: ComparativeEvaluationConfig) -
                     raise ComparativeEvaluationConfigError(
                         f"output {output_name} hard-link aliases protected input {protected_name}"
                     )
+
+
+def cohort_draw_identity(config: ComparativeEvaluationConfig, seed: int) -> str:
+    if seed not in config.seeds:
+        raise ComparativeEvaluationConfigError("cohort seed is outside the approved registry")
+    payload = "\x00".join((
+        COHORT_COMPARATOR_NAMESPACE,
+        config.population_id,
+        config.population_hash,
+        str(seed),
+    )).encode("utf-8")
+    return sha256(payload).hexdigest()
+
+
+def draw_cohort_repeat_indicators(
+    config: ComparativeEvaluationConfig,
+    customer_ids: Sequence[str],
+    seed: int,
+) -> np.ndarray:
+    canonical_ids = tuple(sorted(str(item) for item in customer_ids))
+    if len(canonical_ids) != config.population_count:
+        raise ComparativeEvaluationConfigError("cohort population count differs from approval")
+    if len(set(canonical_ids)) != len(canonical_ids):
+        raise ComparativeEvaluationConfigError("cohort customer identities are not unique")
+    identity = cohort_draw_identity(config, seed)
+    rng_seed = int.from_bytes(bytes.fromhex(identity)[:8], byteorder="big", signed=False)
+    rng = np.random.default_rng(rng_seed)
+    return np.asarray(rng.random(len(canonical_ids)) < config.cohort_probability, dtype=np.bool_)
+
+
+def build_cohort_comparator_rows(
+    config: ComparativeEvaluationConfig,
+    population: pd.DataFrame,
+) -> pd.DataFrame:
+    required = {"customer_unique_id", "research_population_id"}
+    if not required.issubset(population.columns):
+        raise ComparativeEvaluationConfigError("cohort population is missing identity fields")
+    if len(population) != config.population_count:
+        raise ComparativeEvaluationConfigError("cohort population count differs from approval")
+    if not population["research_population_id"].astype(str).eq(config.population_id).all():
+        raise ComparativeEvaluationConfigError("cohort population ID differs from approval")
+    customer_ids = tuple(population["customer_unique_id"].astype(str))
+    rows: list[dict[str, object]] = []
+    for seed in config.seeds:
+        indicators = draw_cohort_repeat_indicators(config, customer_ids, seed)
+        retained = int(indicators.sum())
+        incidence = retained / config.population_count
+        draw_identity = cohort_draw_identity(config, seed)
+        vector_digest = sha256(indicators.astype(np.uint8).tobytes()).hexdigest()
+        for scenario in config.scenarios:
+            rows.append({
+                "representation": "cohort_bernoulli_baseline",
+                "scenario_id": scenario.scenario_id,
+                "seed": seed,
+                "price_change": scenario.price_change,
+                "delivery_shift_days": scenario.delivery_shift_days,
+                "population_id": config.population_id,
+                "population_hash": config.population_hash,
+                "population_count": config.population_count,
+                "horizon_days": config.horizon_days,
+                "cohort_probability": config.cohort_probability,
+                "cohort_probability_provenance": config.cohort_probability_provenance,
+                "draw_identity": draw_identity,
+                "draw_vector_sha256": vector_digest,
+                "retention_rate_52w": incidence,
+                "retained_customer_count": retained,
+                "total_repeat_purchases": retained,
+                "purchases_per_customer": incidence,
+                "opportunity_conversion_rate": np.nan,
+                "opportunity_conversion_applicable": False,
+            })
+    return pd.DataFrame(rows)
