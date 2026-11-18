@@ -2,17 +2,30 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import time
 from typing import Mapping, Sequence
 
 import numpy as np
 import pandas as pd
 
 from sme_sim.config import load_yaml_config
+from sme_sim.simulation.atomic_io import atomic_write_text
+from sme_sim.simulation.decision_runtime import ScenarioInputs
+from sme_sim.simulation.engine import (
+    prepare_simulation_run,
+    run_delivery_state_ablation,
+)
+from sme_sim.simulation.engine_config import TraceLevel
+from sme_sim.simulation.performance_verification import (
+    PerformanceVerificationError,
+    windows_process_memory_bytes,
+)
+from sme_sim.simulation.phase5c_runner import Phase5CExecutionContext
 
 
 class ComparativeEvaluationConfigError(ValueError):
@@ -91,6 +104,60 @@ class FullModelReuseAudit:
     full_model_rerun_count: int
     source_artifact_sha256: str
     reconciled: bool
+
+
+@dataclass(frozen=True)
+class ExpectedAblationExecution:
+    scenario_id: str
+    seed: int
+    population_hash: str
+    horizon_days: int
+    opportunity_regime_id: str
+    alpha_binding_id: str
+    theta_price_id: str
+    theta_price_value: float
+    delivery_sensitivity_id: str
+    production_trajectory_identity: str
+    evaluation_execution_identity: str
+
+    def as_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+    @classmethod
+    def from_config(
+        cls,
+        config: ComparativeEvaluationConfig,
+        scenario: ComparativeScenario,
+        seed: int,
+        production_trajectory_identity: str,
+    ) -> "ExpectedAblationExecution":
+        return cls(
+            scenario.scenario_id,
+            seed,
+            config.population_hash,
+            config.horizon_days,
+            config.opportunity_regime_id,
+            config.alpha_binding_id,
+            config.theta_price_id,
+            config.theta_price_value,
+            config.delivery_sensitivity_id,
+            production_trajectory_identity,
+            ablation_execution_identity(
+                production_trajectory_identity=production_trajectory_identity,
+                comparator_id="delivery_state_ablation",
+                scenario_id=scenario.scenario_id,
+                seed=seed,
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class AblationCampaignResult:
+    rows: tuple[Mapping[str, object], ...]
+    new_run_count: int
+    resumed_run_count: int
+    failure_count: int
+    wall_clock_seconds: float
 
 
 _TOP_KEYS = {
@@ -439,3 +506,197 @@ def load_full_model_reference_rows(
     selected["source_artifact_sha256"] = audit.source_artifact_sha256
     selected["horizon_days"] = config.horizon_days
     return selected.sort_values(["scenario_id", "seed"], kind="mergesort").reset_index(drop=True)
+
+
+def ablation_execution_identity(
+    *,
+    production_trajectory_identity: str,
+    comparator_id: str,
+    scenario_id: str,
+    seed: int,
+) -> str:
+    payload = "\x00".join((
+        "comparative-evaluation-ablation-v1",
+        production_trajectory_identity,
+        comparator_id,
+        scenario_id,
+        str(seed),
+    )).encode("utf-8")
+    return sha256(payload).hexdigest()
+
+
+def _row_integrity(row: Mapping[str, object]) -> str:
+    return sha256(
+        json.dumps(dict(row), sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    ).hexdigest()
+
+
+def validate_ablation_payload(
+    payload: Mapping[str, object],
+    expected: ExpectedAblationExecution,
+) -> None:
+    row = payload.get("row")
+    if not isinstance(row, Mapping):
+        raise ComparativeEvaluationConfigError("ablation payload is partial")
+    required = {
+        *expected.as_dict(),
+        "representation", "delivery_state_update_policy", "pairing_identity",
+        "retention_rate_52w", "retained_customer_count", "total_repeat_purchases",
+        "purchases_per_customer", "opportunity_conversion_rate",
+        "opportunity_conversion_applicable", "opportunities_per_customer",
+        "realised_delivery_count", "pending_delivery_count_at_end",
+        "runtime_seconds", "peak_working_set_bytes", "completion_status",
+    }
+    if not required.issubset(row):
+        raise ComparativeEvaluationConfigError("ablation payload is partial")
+    observed_integrity = payload.get("payload_integrity_sha256")
+    if not isinstance(observed_integrity, str) or observed_integrity != _row_integrity(row):
+        raise ComparativeEvaluationConfigError("ablation payload integrity mismatch")
+    for field, value in expected.as_dict().items():
+        if row[field] != value:
+            raise ComparativeEvaluationConfigError(f"ablation payload mismatch: {field}")
+    if row["representation"] != "delivery_state_ablation":
+        raise ComparativeEvaluationConfigError("ablation payload representation mismatch")
+    if row["delivery_state_update_policy"] != "SUPPRESS_BEHAVIOURAL_EXPERIENCE_ONLY":
+        raise ComparativeEvaluationConfigError("ablation payload policy mismatch")
+    if row["completion_status"] != "COMPLETE":
+        raise ComparativeEvaluationConfigError("ablation payload is partial")
+
+
+def _prepare_ablation(
+    context: Phase5CExecutionContext,
+    scenario: ComparativeScenario,
+    seed: int,
+):
+    return prepare_simulation_run(
+        config=context.engine_config,
+        handoff=context.handoff,
+        initialization=context.initialization,
+        delivery_reference=context.delivery_reference,
+        scenario=ScenarioInputs(
+            scenario.price_change,
+            context.approved_price,
+            context.handoff.delivery_sensitivity,
+            scenario.delivery_shift_days,
+        ),
+        master_seed=seed,
+        emit_final_states=False,
+        trace_level=TraceLevel.NONE,
+        approved_price_sensitivity=context.approved_price,
+    )
+
+
+def _expected_ablation(
+    context: Phase5CExecutionContext,
+    config: ComparativeEvaluationConfig,
+    scenario: ComparativeScenario,
+    seed: int,
+) -> ExpectedAblationExecution:
+    prepared = _prepare_ablation(context, scenario, seed)
+    return ExpectedAblationExecution.from_config(
+        config, scenario, seed, prepared.identities.trajectory_identity
+    )
+
+
+def execute_ablation_run(
+    context: Phase5CExecutionContext,
+    scenario: ComparativeScenario,
+    seed: int,
+    config: ComparativeEvaluationConfig,
+) -> Mapping[str, object]:
+    prepared = _prepare_ablation(context, scenario, seed)
+    expected = ExpectedAblationExecution.from_config(
+        config, scenario, seed, prepared.identities.trajectory_identity
+    )
+    started = time.perf_counter()
+    result = run_delivery_state_ablation(prepared)
+    elapsed = time.perf_counter() - started
+    try:
+        _, peak_working_set = windows_process_memory_bytes(os.getpid())
+    except (OSError, PerformanceVerificationError):
+        peak_working_set = None
+    metrics = result.run_metrics
+    if metrics.opportunity_to_purchase_conversion_rate is None:
+        raise ComparativeEvaluationConfigError("ablation opportunity conversion is missing")
+    row = {
+        **expected.as_dict(),
+        "representation": "delivery_state_ablation",
+        "delivery_state_update_policy": "SUPPRESS_BEHAVIOURAL_EXPERIENCE_ONLY",
+        "pairing_identity": result.pairing_identity,
+        "retention_rate_52w": metrics.retention_rate,
+        "retained_customer_count": metrics.retained_customer_count,
+        "total_repeat_purchases": metrics.repeat_purchase_count,
+        "purchases_per_customer": metrics.purchases_per_customer,
+        "opportunity_conversion_rate": metrics.opportunity_to_purchase_conversion_rate,
+        "opportunity_conversion_applicable": True,
+        "opportunities_per_customer": metrics.realised_opportunity_count / metrics.initial_customer_count,
+        "realised_delivery_count": metrics.realised_delivery_count,
+        "pending_delivery_count_at_end": metrics.pending_delivery_count_at_end,
+        "runtime_seconds": elapsed,
+        "peak_working_set_bytes": peak_working_set,
+        "completion_status": "COMPLETE",
+    }
+    return {"row": row, "payload_integrity_sha256": _row_integrity(row)}
+
+
+def run_ablation_campaign(
+    root: Path,
+    config: ComparativeEvaluationConfig,
+    context: Phase5CExecutionContext | None,
+    *,
+    execute_one=None,
+) -> AblationCampaignResult:
+    run_directory = (root / config.outputs.run_directory).resolve()
+    run_directory.mkdir(parents=True, exist_ok=True)
+    runner = execute_one or execute_ablation_run
+    rows: list[Mapping[str, object]] = []
+    new_count = 0
+    resumed_count = 0
+    failures = 0
+    started = time.perf_counter()
+    for scenario in config.scenarios:
+        for seed in config.seeds:
+            path = run_directory / f"{scenario.scenario_id}__{seed}.json"
+            expected: ExpectedAblationExecution | None = None
+            if context is not None:
+                expected = _expected_ablation(context, config, scenario, seed)
+            if path.exists():
+                try:
+                    payload = json.loads(path.read_text(encoding="utf-8"))
+                    if expected is None:
+                        production_identity = str(payload["row"]["production_trajectory_identity"])
+                        expected = ExpectedAblationExecution.from_config(
+                            config, scenario, seed, production_identity
+                        )
+                    validate_ablation_payload(payload, expected)
+                except (KeyError, TypeError, ValueError, json.JSONDecodeError, ComparativeEvaluationConfigError):
+                    payload = None
+                if payload is not None:
+                    rows.append(dict(payload["row"]))
+                    resumed_count += 1
+                    continue
+            try:
+                payload = runner(context, scenario, seed, config)
+                if expected is None:
+                    production_identity = str(payload["row"]["production_trajectory_identity"])
+                    expected = ExpectedAblationExecution.from_config(
+                        config, scenario, seed, production_identity
+                    )
+                validate_ablation_payload(payload, expected)
+                atomic_write_text(
+                    path,
+                    json.dumps(payload, sort_keys=True, allow_nan=False, indent=2) + "\n",
+                )
+            except Exception as exc:
+                failures += 1
+                failure_path = run_directory / f"{scenario.scenario_id}__{seed}.failure.json"
+                atomic_write_text(
+                    failure_path,
+                    json.dumps({"scenario_id": scenario.scenario_id, "seed": seed, "error": repr(exc)}, sort_keys=True, indent=2) + "\n",
+                )
+                raise
+            rows.append(dict(payload["row"]))
+            new_count += 1
+    return AblationCampaignResult(
+        tuple(rows), new_count, resumed_count, failures, time.perf_counter() - started
+    )
