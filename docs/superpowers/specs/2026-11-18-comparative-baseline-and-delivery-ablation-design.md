@@ -62,7 +62,7 @@ For each seed, the comparator draws at most one repeat-incidence indicator for e
 - Opportunity conversion is not applicable and is stored as missing with an explicit applicability flag; it is never fabricated.
 - The comparator has no event timing, multiple opportunities, dynamic history state, delivery state, or weekly trajectory.
 
-The seed derivation uses a versioned SHA-256 comparator namespace, protected population identity, and the approved seed. Scenario ID is excluded from the random key so all five scenario memberships share exactly the same draw path. No claim is made that these draws are CRN-aligned with full-engine Bernoulli draws; exact within-comparator scenario alignment is claimed.
+The seed derivation uses a versioned SHA-256 comparator namespace, protected population identity, and the approved seed. For each seed, it produces one deterministic 10,000-customer Bernoulli vector with `p = 0.022710`. Scenario ID is excluded from the random key, and that exact vector is reused for all five scenario memberships. Therefore realized outcomes are identical across scenarios within a seed, while realized cumulative incidence is expected to vary stochastically across seeds. No individual seed is required to realize exactly `0.022710`. No claim is made that these draws are CRN-aligned with full-engine Bernoulli draws; exact within-comparator scenario alignment is claimed.
 
 ## Delivery-state ablation
 
@@ -84,9 +84,16 @@ For both paths, delivery realization must still:
 5. retain structural purchase/delivery linkage and reconciliation;
 6. emit the normal trace record when tracing is enabled.
 
-The normal path replaces the customer state returned by `realize_delivery_event`. The ablation path deliberately retains the pre-delivery behavioural customer state after `realize_delivery_event` has performed validation and pending-registry mutation. No opportunity, price, purchase, cooldown, delivery scheduling, reporting, or random-number logic changes.
+The normal path replaces the customer state returned by `realize_delivery_event`. The ablation path must not retain the entire pre-delivery `CustomerState`. It first obtains the normally validated post-delivery candidate state, then restores only these two behavioural delivery-experience fields from the pre-delivery state:
+
+- `lagged_delivery_difference_days`
+- `has_lagged_delivery_experience`
+
+The resulting field-specific ablation state is installed in the agent store. Every other field from the normally realized candidate state is preserved. Characterization tests pin the current Phase 4A transition to those two delivery fields, and parity tests fail if any non-delivery field differs between production and ablation. This protects present and future structural mutations while suppressing only the approved behavioural delivery-experience update. No opportunity, price, purchase, cooldown, delivery scheduling, reporting, or random-number logic changes.
 
 The ablation output receives a separate deterministic evaluation execution identity derived from the protected production trajectory identity plus the explicit comparator ID. The original pairing identity is retained and reported to document CRN alignment. Existing Phase 4C/5 production identities are not changed.
+
+CRN alignment has a precise, limited meaning. Corresponding logical events that exist in both trajectories use identical keyed RNG inputs: the master seed, RNG domains, key construction, and CRN pairing identity remain aligned. Once suppressed delivery-state updating changes a purchase decision, genuine downstream differences in opportunities, purchases, or deliveries are permitted and preserved. The evaluation must not consume artificial draws, insert artificial events, or otherwise force diverged trajectories back into event-for-event alignment. Tests require exact keyed-draw equality only for corresponding events where a logical pairing exists.
 
 ### Rejected approaches
 
@@ -163,9 +170,11 @@ RED-to-GREEN tests cover:
 - protected population, horizon, seed, scenario, and parameter bindings;
 - deterministic cohort draws and cross-scenario draw identity;
 - the cohort's one-incidence maximum and non-applicable opportunity conversion;
-- production/ablation parity for opportunity scheduling, price inputs, purchase draws, event ordering, reporting, and reconciliation;
+- characterization that normal delivery realization currently changes only `lagged_delivery_difference_days` and `has_lagged_delivery_experience`;
+- production/ablation parity for every non-delivery customer-state field, opportunity scheduling, price inputs, event ordering, reporting, and reconciliation where corresponding logical events exist;
+- exact keyed-RNG input and draw equality for corresponding events, without requiring equality after genuine mechanism-driven trajectory divergence;
 - delivery realization clearing pending deliveries in both modes;
-- state replacement only in production and state retention only in ablation;
+- normal candidate-state installation in production and restoration of only the two behavioural delivery fields in ablation;
 - unchanged production results and identities;
 - protected Phase 5D/5F reconciliation;
 - atomic resume validation and deterministic outputs;
@@ -211,7 +220,8 @@ The extension is accepted only when:
 - exactly two comparators, five scenarios, and seeds 51001–51030 are represented;
 - exactly 150 full-model rows are reused and zero full-model rows are rerun;
 - exactly 150 complete delivery-state ablation rows are assembled;
-- cohort outputs use `0.022710` identically across scenarios and report opportunity conversion as not applicable;
+- cohort execution uses Bernoulli `p = 0.022710`; each seed's exact 10,000-customer draw vector and realized outcomes are identical across all five scenarios, while realized incidence may vary across seeds;
+- cohort opportunity conversion is reported as not applicable;
 - production engine behavior, identities, RNG semantics, and Phase 4C/5 evidence remain unchanged;
 - all focused and full regression tests pass;
 - protected hashes match before and after;
