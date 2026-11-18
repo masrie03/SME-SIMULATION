@@ -191,6 +191,16 @@ from sme_sim.simulation.verification_config import (
     validate_trace_request,
 )
 from sme_sim.simulation.atomic_io import atomic_write_dataframe_csv, atomic_write_text
+from sme_sim.simulation.comparative_evaluation import (
+    ComparativeEvaluationConfig,
+    ComparativeEvaluationConfigError,
+    build_capability_comparison,
+    build_cohort_comparator_rows,
+    load_comparative_evaluation_config,
+    load_full_model_reference_rows,
+    run_comparative_evaluation,
+    summarize_comparative_rows,
+)
 from sme_sim.simulation.microtrace_verification import (
     MicrotraceCase,
     MicrotraceCertification,
@@ -420,6 +430,14 @@ __all__ = [
     "validate_trace_request",
     "atomic_write_dataframe_csv",
     "atomic_write_text",
+    "ComparativeEvaluationConfig",
+    "ComparativeEvaluationConfigError",
+    "build_capability_comparison",
+    "build_cohort_comparator_rows",
+    "load_comparative_evaluation_config",
+    "load_full_model_reference_rows",
+    "run_comparative_evaluation",
+    "summarize_comparative_rows",
     "MicrotraceCase",
     "MicrotraceCertification",
     "MicrotraceOracle",

@@ -14,3 +14,6 @@ Task 4 GREEN: 12 focused reuse tests passed; Phase 5D/5F regression verification
 Task 4: complete (commits 8780e68..5d9291c, tests: ./.venv/Scripts/python.exe -m pytest -q tests/test_comparative_phase5d_reuse.py tests/test_phase5d_primary_experiments.py tests/test_phase5f_synthesis.py --basetemp .pytest-tmp/comparative-task4-done → 27 passed in 77.66s (0:01:17))
 Task 5 RED: ablation-runner tests failed during collection because execution identity, payload validation, and resumable campaign interfaces did not exist.
 Task 5 GREEN: 5 focused runner tests passed; 47 atomic I/O, Phase 5C analysis, engine, and memory-harness regressions passed.
+Task 5: complete (commits 5d9291c..b8e12bb, tests: ./.venv/Scripts/python.exe -m pytest -q tests/test_comparative_ablation_runner.py tests/test_simulation_atomic_io.py tests/test_phase5c_seed_stability.py tests/test_simulation_engine.py tests/test_simulation_performance_verification.py --basetemp .pytest-tmp/comparative-task5-done → 47 passed in 8.58s)
+Task 6 RED: reporting tests failed during collection because summary, capability, report, and top-level runner interfaces did not exist.
+Task 6 GREEN: 5 focused reporting tests passed; all 44 comparative tests passed with 1 sandbox hard-link skip.

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from hashlib import sha256
+import argparse
 import json
+from math import sqrt
 import os
 from pathlib import Path
 import time
@@ -26,6 +28,7 @@ from sme_sim.simulation.performance_verification import (
     windows_process_memory_bytes,
 )
 from sme_sim.simulation.phase5c_runner import Phase5CExecutionContext
+from sme_sim.simulation.phase5c_runner import load_phase5c_config, prepare_phase5c_execution
 
 
 class ComparativeEvaluationConfigError(ValueError):
@@ -700,3 +703,257 @@ def run_ablation_campaign(
     return AblationCampaignResult(
         tuple(rows), new_count, resumed_count, failures, time.perf_counter() - started
     )
+
+
+def _summary_stats(values: pd.Series) -> dict[str, float | int]:
+    array = values.astype(float).to_numpy()
+    n = len(array)
+    sd = float(np.std(array, ddof=1))
+    return {
+        "n": n,
+        "mean": float(np.mean(array)),
+        "median": float(np.median(array)),
+        "sd": sd,
+        "mcse": sd / sqrt(n),
+        "minimum": float(np.min(array)),
+        "maximum": float(np.max(array)),
+        "q025": float(np.quantile(array, 0.025)),
+        "q975": float(np.quantile(array, 0.975)),
+    }
+
+
+def summarize_comparative_rows(rows: pd.DataFrame) -> pd.DataFrame:
+    required = {
+        "representation", "scenario_id", "seed", "retention_rate_52w",
+        "retained_customer_count", "total_repeat_purchases", "purchases_per_customer",
+        "opportunity_conversion_rate", "opportunity_conversion_applicable",
+    }
+    missing = required - set(rows.columns)
+    if missing:
+        raise ComparativeEvaluationConfigError(f"comparative rows missing fields: {sorted(missing)}")
+    if rows.duplicated(["representation", "scenario_id", "seed"]).any():
+        raise ComparativeEvaluationConfigError("comparative rows contain duplicate keys")
+    summaries: list[dict[str, object]] = []
+    for (representation, scenario_id), group in rows.groupby(
+        ["representation", "scenario_id"], sort=True
+    ):
+        applicable_values = group["opportunity_conversion_applicable"].fillna(False).astype(bool)
+        applicable = bool(applicable_values.all())
+        conversion = (
+            float(group["opportunity_conversion_rate"].astype(float).mean())
+            if applicable
+            else np.nan
+        )
+        summaries.append({
+            "representation": representation,
+            "scenario_id": scenario_id,
+            **_summary_stats(group["retention_rate_52w"]),
+            "retained_customer_count_mean": float(group["retained_customer_count"].astype(float).mean()),
+            "total_repeat_purchases_mean": float(group["total_repeat_purchases"].astype(float).mean()),
+            "purchases_per_customer_mean": float(group["purchases_per_customer"].astype(float).mean()),
+            "opportunity_conversion_applicable": applicable,
+            "opportunity_conversion_rate_mean": conversion,
+        })
+    return pd.DataFrame(summaries).sort_values(
+        ["representation", "scenario_id"], kind="mergesort"
+    ).reset_index(drop=True)
+
+
+def build_capability_comparison() -> pd.DataFrame:
+    return pd.DataFrame([
+        {
+            "representation": "full_event_model",
+            "persistent_identity": True,
+            "continuous_event_time": True,
+            "multiple_opportunities": True,
+            "multiple_repeat_purchases": True,
+            "dynamic_history_state": True,
+            "dynamic_delivery_state": True,
+            "price_scenarios": True,
+            "delivery_scenarios": True,
+            "weekly_reporting": True,
+            "customer_level_trace_capability": True,
+        },
+        {
+            "representation": "cohort_bernoulli_baseline",
+            "persistent_identity": True,
+            "continuous_event_time": False,
+            "multiple_opportunities": False,
+            "multiple_repeat_purchases": False,
+            "dynamic_history_state": False,
+            "dynamic_delivery_state": False,
+            "price_scenarios": False,
+            "delivery_scenarios": False,
+            "weekly_reporting": False,
+            "customer_level_trace_capability": False,
+        },
+        {
+            "representation": "delivery_state_ablation",
+            "persistent_identity": True,
+            "continuous_event_time": True,
+            "multiple_opportunities": True,
+            "multiple_repeat_purchases": True,
+            "dynamic_history_state": True,
+            "dynamic_delivery_state": False,
+            "price_scenarios": True,
+            "delivery_scenarios": True,
+            "weekly_reporting": True,
+            "customer_level_trace_capability": True,
+        },
+    ])
+
+
+def _markdown_table(frame: pd.DataFrame) -> str:
+    columns = list(frame.columns)
+    lines = [
+        "| " + " | ".join(columns) + " |",
+        "| " + " | ".join("---" for _ in columns) + " |",
+    ]
+    for row in frame.itertuples(index=False, name=None):
+        rendered = []
+        for value in row:
+            if pd.isna(value):
+                rendered.append("not applicable")
+            elif isinstance(value, float):
+                rendered.append(f"{value:.6f}")
+            else:
+                rendered.append(str(value))
+        lines.append("| " + " | ".join(rendered) + " |")
+    return "\n".join(lines)
+
+
+def render_comparative_report(
+    *,
+    summary: pd.DataFrame,
+    capabilities: pd.DataFrame,
+    manifest: Mapping[str, object],
+) -> str:
+    return f"""# Comparative Baseline and Delivery-State Ablation Evaluation
+
+## Purpose and evidence boundary
+
+This bounded RO3 evaluation compares representational capabilities. It is not model selection, predictive validation, causal inference, expert assessment, or a Malaysian behavioural estimate.
+
+The cohort Bernoulli probability `0.022710` is a protected Phase 5D simulated baseline reference used only for 364-day comparator alignment. It is not an empirical probability estimate and is not the Phase 4B 180-day calibration target. Each seed has one shared customer draw vector across the five scenarios; realized incidence may vary across seeds.
+
+## Execution provenance
+
+Exactly {manifest.get('full_model_reused_rows', 0)} protected Phase 5D rows were reused and no full-model reference run was executed. The delivery-state ablation suppresses only `lagged_delivery_difference_days` and `has_lagged_delivery_experience` updates after otherwise normal delivery realization.
+
+CRN alignment applies to corresponding logical events with the same master seed, RNG domains, keys, and pairing identity. Genuine downstream trajectory divergence is preserved after the ablated mechanism changes behaviour; no artificial draws or events force alignment.
+
+## Comparative results
+
+{_markdown_table(summary)}
+
+Cohort opportunity conversion is not applicable because that representation has no opportunity process.
+
+## Capability comparison
+
+{_markdown_table(capabilities)}
+
+## Interpretation boundary
+
+Any null delivery-ablation result describes this implemented model and tested envelope only. It does not establish that delivery is unimportant in real customer behaviour. Greater representational capability does not establish predictive superiority.
+"""
+
+
+def _output_paths(root: Path, config: ComparativeEvaluationConfig) -> dict[str, Path]:
+    return {name: (root / path).resolve() for name, path in config.outputs.as_paths().items()}
+
+
+def run_comparative_evaluation(
+    root: Path,
+    config_path: Path | None = None,
+    *,
+    config: ComparativeEvaluationConfig | None = None,
+) -> Mapping[str, object]:
+    root = root.resolve()
+    if config is None:
+        path = config_path or root / "configs/comparative_evaluation.yaml"
+        config = load_comparative_evaluation_config(path)
+        config_digest = sha256(Path(path).read_bytes()).hexdigest()
+    else:
+        config_digest = "in_memory_test_configuration"
+    before = validate_protected_inputs(root, config)
+    validate_output_isolation(root, config)
+    full = load_full_model_reference_rows(root, config)
+    outputs = _output_paths(root, config)
+
+    population = pd.read_csv(root / config.population_path)
+    cohort_started = time.perf_counter()
+    cohort = build_cohort_comparator_rows(config, population)
+    cohort_seconds = time.perf_counter() - cohort_started
+    phase5c = load_phase5c_config(root / "configs/phase5c_seed_stability.yaml")
+    context = prepare_phase5c_execution(root, phase5c)
+    campaign = run_ablation_campaign(root, config, context)
+    ablation = pd.DataFrame(campaign.rows)
+
+    full = full.copy()
+    full["opportunity_conversion_applicable"] = True
+    full["representation"] = "full_event_model"
+    combined = pd.concat([full, cohort, ablation], ignore_index=True, sort=False)
+    summary = summarize_comparative_rows(combined)
+    capabilities = build_capability_comparison()
+
+    atomic_write_dataframe_csv(outputs["cohort_runs"], cohort.sort_values(["scenario_id", "seed"]))
+    atomic_write_dataframe_csv(outputs["ablation_runs"], ablation.sort_values(["scenario_id", "seed"]))
+    atomic_write_dataframe_csv(outputs["summary"], summary)
+    atomic_write_dataframe_csv(outputs["capability_comparison"], capabilities)
+    after = validate_protected_inputs(root, config)
+    if before != after:
+        raise ComparativeEvaluationConfigError("protected inputs changed during evaluation")
+    artifact_hashes = {
+        name: sha256(outputs[name].read_bytes()).hexdigest()
+        for name in ("cohort_runs", "ablation_runs", "summary", "capability_comparison")
+    }
+    manifest: dict[str, object] = {
+        "schema_version": "1.0",
+        "configuration_sha256": config_digest,
+        "population_id": config.population_id,
+        "population_hash": config.population_hash,
+        "population_count": config.population_count,
+        "horizon_days": config.horizon_days,
+        "scenario_ids": [item.scenario_id for item in config.scenarios],
+        "seeds": list(config.seeds),
+        "full_model_reused_rows": len(full),
+        "full_model_rerun_count": 0,
+        "cohort_rows": len(cohort),
+        "cohort_draw_count": len(config.seeds),
+        "cohort_generation_seconds": cohort_seconds,
+        "ablation_rows": len(ablation),
+        "ablation_new_run_count": campaign.new_run_count,
+        "ablation_resumed_run_count": campaign.resumed_run_count,
+        "ablation_failure_count": campaign.failure_count,
+        "ablation_campaign_wall_clock_seconds": campaign.wall_clock_seconds,
+        "ablation_simulator_runtime_seconds": float(ablation["runtime_seconds"].sum()),
+        "ablation_peak_working_set_bytes": (
+            None if ablation["peak_working_set_bytes"].isna().all()
+            else int(ablation["peak_working_set_bytes"].dropna().max())
+        ),
+        "protected_hashes_before": before,
+        "protected_hashes_after": after,
+        "generated_artifact_hashes": artifact_hashes,
+        "no_alpha_calibration": True,
+        "no_behavioural_refit": True,
+        "no_parameter_mutation": True,
+        "no_full_model_rerun": True,
+    }
+    report = render_comparative_report(summary=summary, capabilities=capabilities, manifest=manifest)
+    atomic_write_text(outputs["manifest"], json.dumps(manifest, sort_keys=True, allow_nan=False, indent=2) + "\n")
+    atomic_write_text(outputs["report"], report)
+    return manifest
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path.cwd())
+    parser.add_argument("--config", type=Path, default=Path("configs/comparative_evaluation.yaml"))
+    args = parser.parse_args(argv)
+    config_path = args.config if args.config.is_absolute() else args.root / args.config
+    run_comparative_evaluation(args.root, config_path)
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())
