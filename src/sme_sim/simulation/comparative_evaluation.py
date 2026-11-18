@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 from typing import Mapping, Sequence
@@ -81,6 +82,15 @@ class ComparativeEvaluationConfig:
     protected_inputs: tuple[ProtectedInput, ...]
     outputs: ComparativeOutputPaths
     prohibitions: Mapping[str, bool]
+
+
+@dataclass(frozen=True)
+class FullModelReuseAudit:
+    row_count: int
+    reference_mean_retention: float
+    full_model_rerun_count: int
+    source_artifact_sha256: str
+    reconciled: bool
 
 
 _TOP_KEYS = {
@@ -314,3 +324,118 @@ def build_cohort_comparator_rows(
                 "opportunity_conversion_applicable": False,
             })
     return pd.DataFrame(rows)
+
+
+def _protected(config: ComparativeEvaluationConfig, name: str) -> ProtectedInput:
+    try:
+        return next(item for item in config.protected_inputs if item.name == name)
+    except StopIteration as exc:  # pragma: no cover - strict loader supplies these
+        raise ComparativeEvaluationConfigError(f"protected input missing from config: {name}") from exc
+
+
+def reconcile_full_model_reference(
+    rows: pd.DataFrame,
+    *,
+    config: ComparativeEvaluationConfig,
+    canonical_results: pd.DataFrame,
+    phase5d_manifest: Mapping[str, object],
+) -> FullModelReuseAudit:
+    if len(rows) != 150:
+        raise ComparativeEvaluationConfigError("full-model matrix must contain exactly 150 rows")
+    required = {
+        "scenario_id", "seed", "price_change", "delivery_shift_days",
+        "population_id", "population_hash", "engine_config_sha256",
+        "opportunity_regime_id", "regime_id", "alpha_value", "theta_price_id",
+        "theta_price_value", "price_provenance", "delivery_sensitivity_id",
+        "completion_status", "retention_rate_52w",
+    }
+    missing = required - set(rows.columns)
+    if missing:
+        raise ComparativeEvaluationConfigError(f"full-model matrix missing fields: {sorted(missing)}")
+    if rows.duplicated(["scenario_id", "seed"]).any():
+        raise ComparativeEvaluationConfigError("full-model matrix contains duplicate rows")
+    expected_pairs = {
+        (scenario.scenario_id, seed)
+        for scenario in config.scenarios
+        for seed in config.seeds
+    }
+    observed_pairs = set(zip(rows["scenario_id"].astype(str), rows["seed"].astype(int)))
+    if observed_pairs != expected_pairs:
+        raise ComparativeEvaluationConfigError("full-model matrix differs from approved scenario-seed registry")
+    scenario_map = {item.scenario_id: item for item in config.scenarios}
+    for scenario_id, expected in scenario_map.items():
+        subset = rows.loc[rows["scenario_id"].eq(scenario_id)]
+        if not subset["price_change"].astype(float).eq(expected.price_change).all() or not subset[
+            "delivery_shift_days"
+        ].astype(float).eq(expected.delivery_shift_days).all():
+            raise ComparativeEvaluationConfigError(f"scenario values differ: {scenario_id}")
+
+    checks = {
+        "population_id": (config.population_id, "population"),
+        "population_hash": (config.population_hash, "population"),
+        "engine_config_sha256": (_protected(config, "engine_config").sha256, "engine"),
+        "opportunity_regime_id": (config.opportunity_regime_id, "regime"),
+        "regime_id": (config.alpha_binding_id, "regime"),
+        "alpha_value": (-6.3231201171875, "alpha"),
+        "theta_price_id": (config.theta_price_id, "price"),
+        "theta_price_value": (config.theta_price_value, "price"),
+        "price_provenance": (config.theta_price_provenance, "price"),
+        "delivery_sensitivity_id": (config.delivery_sensitivity_id, "delivery"),
+        "completion_status": ("COMPLETE", "completion"),
+    }
+    for field, (expected, label) in checks.items():
+        if not rows[field].eq(expected).all():
+            raise ComparativeEvaluationConfigError(f"full-model {label} binding mismatch: {field}")
+
+    if phase5d_manifest.get("valid_results") != 390 or phase5d_manifest.get("failure_count") != 0:
+        raise ComparativeEvaluationConfigError("Phase 5D manifest is incomplete")
+    before = phase5d_manifest.get("protected_hashes_before")
+    after = phase5d_manifest.get("protected_hashes_after")
+    if before != after:
+        raise ComparativeEvaluationConfigError("Phase 5D protected hashes did not reconcile")
+
+    canonical = canonical_results.loc[
+        canonical_results["table_id"].eq("phase5d_price_axis")
+        & canonical_results["scenario_id"].eq("P0_D0")
+    ]
+    if len(canonical) != 1:
+        raise ComparativeEvaluationConfigError("Phase 5F canonical baseline is missing or ambiguous")
+    canonical_mean = float(canonical.iloc[0]["mean"])
+    observed_mean = float(rows.loc[rows["scenario_id"].eq("P0_D0"), "retention_rate_52w"].astype(float).mean())
+    if abs(observed_mean - canonical_mean) > 1e-15:
+        raise ComparativeEvaluationConfigError("Phase 5D baseline does not reconcile with Phase 5F")
+    return FullModelReuseAudit(
+        row_count=len(rows),
+        reference_mean_retention=observed_mean,
+        full_model_rerun_count=0,
+        source_artifact_sha256=_protected(config, "phase5d_runs").sha256,
+        reconciled=True,
+    )
+
+
+def load_full_model_reference_rows(
+    root: Path,
+    config: ComparativeEvaluationConfig,
+) -> pd.DataFrame:
+    source = (root / config.full_model_source_path).resolve()
+    if sha256(source.read_bytes()).hexdigest() != _protected(config, "phase5d_runs").sha256:
+        raise ComparativeEvaluationConfigError("protected Phase 5D run matrix hash mismatch")
+    frame = pd.read_csv(source, float_precision="round_trip")
+    approved = {item.scenario_id for item in config.scenarios}
+    selected = frame.loc[frame["scenario_id"].isin(approved)].copy()
+    canonical_spec = _protected(config, "phase5f_canonical")
+    canonical = pd.read_csv(root / canonical_spec.path, float_precision="round_trip")
+    manifest_spec = _protected(config, "phase5d_manifest")
+    manifest = json.loads((root / manifest_spec.path).read_text(encoding="utf-8"))
+    audit = reconcile_full_model_reference(
+        selected,
+        config=config,
+        canonical_results=canonical,
+        phase5d_manifest=manifest,
+    )
+    selected["representation"] = "full_event_model"
+    selected["execution_source"] = "phase5d_reuse"
+    selected["source_artifact"] = config.full_model_source_path
+    selected["source_artifact_sha256"] = audit.source_artifact_sha256
+    selected["horizon_days"] = config.horizon_days
+    return selected.sort_values(["scenario_id", "seed"], kind="mergesort").reset_index(drop=True)
