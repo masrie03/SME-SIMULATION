@@ -173,6 +173,7 @@ from sme_sim.simulation.engine import (
     EngineContractError,
     PreparedSimulationRun,
     prepare_simulation_run,
+    run_delivery_state_ablation,
     run_simulation,
 )
 from sme_sim.simulation.verification_config import (
@@ -403,6 +404,7 @@ __all__ = [
     "EngineContractError",
     "PreparedSimulationRun",
     "prepare_simulation_run",
+    "run_delivery_state_ablation",
     "run_simulation",
     "BenchmarkProtocol",
     "CertificationGate",

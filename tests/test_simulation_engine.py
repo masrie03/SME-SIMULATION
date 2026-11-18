@@ -89,6 +89,22 @@ def test_integrated_engine_replays_and_reconciles_closed_population() -> None:
     assert all(state.agent_id in {"a", "b", "c"} for state in first.final_states or ())
 
 
+def test_production_engine_golden_identity_and_metrics_remain_frozen() -> None:
+    from sme_sim.simulation.engine import run_simulation
+
+    result = run_simulation(_prepared(seed=7, trace_level=TraceLevel.FULL))
+    assert result.run_identity == "eaac667f7d526834f2389aea7cb49b67fbbf3f4966cab673133496e8df595374"
+    assert result.trajectory_identity == result.run_identity
+    assert result.pairing_identity == "04cf4351d87c73b3d28f4ee6d06354254cc26b753fae6f7033c700a86e66d09c"
+    assert result.run_metrics.initial_customer_count == 3
+    assert result.run_metrics.realised_opportunity_count == 21
+    assert result.run_metrics.repeat_purchase_count == 9
+    assert result.run_metrics.retained_customer_count == 2
+    assert result.run_metrics.realised_delivery_count == 9
+    assert result.run_metrics.pending_delivery_count_at_end == 0
+    assert len(result.trace_records) == 30
+
+
 def test_trace_observability_does_not_change_trajectory() -> None:
     from sme_sim.simulation.engine import run_simulation
     from sme_sim.simulation.trace import TraceCollector
