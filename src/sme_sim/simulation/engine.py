@@ -202,7 +202,44 @@ def prepare_simulation_run(
 
 
 def run_simulation(prepared: PreparedSimulationRun) -> SimulationResult:
-    """Execute one immutable prepared run; no fitting or calibration is available."""
+    """Execute one immutable production run with dynamic delivery experience."""
+
+    return _execute_simulation(
+        prepared,
+        update_behavioural_delivery_experience=True,
+    )
+
+
+def run_delivery_state_ablation(prepared: PreparedSimulationRun) -> SimulationResult:
+    """Execute the evaluation-only field-specific delivery-state ablation."""
+
+    return _execute_simulation(
+        prepared,
+        update_behavioural_delivery_experience=False,
+    )
+
+
+def _apply_delivery_state_policy(
+    *,
+    prior: CustomerState,
+    candidate: CustomerState,
+    update_behavioural_delivery_experience: bool,
+) -> CustomerState:
+    if update_behavioural_delivery_experience:
+        return candidate
+    return replace(
+        candidate,
+        lagged_delivery_difference_days=prior.lagged_delivery_difference_days,
+        has_lagged_delivery_experience=prior.has_lagged_delivery_experience,
+    )
+
+
+def _execute_simulation(
+    prepared: PreparedSimulationRun,
+    *,
+    update_behavioural_delivery_experience: bool,
+) -> SimulationResult:
+    """Execute the shared event loop under one explicit delivery-state policy."""
 
     states = AgentStore({state.agent_id: state for state in prepared.initial_states})
     queue = GlobalEventQueue()
@@ -265,7 +302,14 @@ def run_simulation(prepared: PreparedSimulationRun) -> SimulationResult:
         processed += 1
         state = states.get(event.agent_id)
         if event.event_type is EventType.DELIVERY_REALIZATION:
-            updated = realize_delivery_event(event, state, pending)
+            candidate = realize_delivery_event(event, state, pending)
+            updated = _apply_delivery_state_policy(
+                prior=state,
+                candidate=candidate,
+                update_behavioural_delivery_experience=(
+                    update_behavioural_delivery_experience
+                ),
+            )
             states.replace(updated)
             reporting.record_delivery(
                 event.event_time,

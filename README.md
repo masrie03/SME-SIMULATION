@@ -77,6 +77,21 @@ python -m pip install -e ".[dev]"
 pytest -v
 ```
 
+## Run the exploratory evidence prototype
+
+The Streamlit prototype reads the completed, validated Phase 5 evidence
+package. It does not invoke the simulator or generate new research results.
+
+```bash
+streamlit run streamlit_app.py
+```
+
+Use the Scenario Explorer for the 13 validated primary conditions, then open
+Research & Validation for robustness, repeated-run consistency, claim
+boundaries, RQ/RO traceability, and reproducibility metadata. The interface is
+an exploratory decision-support prototype, not a Malaysian forecast,
+optimisation tool, or business recommendation system.
+
 ## Run the approved Phase 4B calibration bridge
 
 ```bash
@@ -198,3 +213,11 @@ python -m sme_sim.data.behavioural_parameter_policy
 ```
 
 This validates the version-controlled researcher policy in `configs/behavioural_parameter_policy.yaml`, reads Phase 3B/3C evidence without refitting it, hash-verifies the protected evidence before and after report generation, and writes the Git-ignored `outputs/reports/olist_phase3d_parameter_evidence.md`. It does not infer statuses from metrics, convert the 180-day baseline to a simulator time step, create numerical behavioural coefficients or uncertainty distributions, or implement simulation functionality.
+
+## Run the bounded comparative evaluation
+
+```bash
+python -m sme_sim.simulation.comparative_evaluation --root . --config configs/comparative_evaluation.yaml
+```
+
+This reads and reconciles protected Phase 5D evidence, generates the fixed 364-day cohort Bernoulli comparator, and resumes only the approved delivery-state ablation runs. It does not refit behaviour, recalibrate alpha, rerun the protected full-model reference, perform model selection, or begin expert assessment.
