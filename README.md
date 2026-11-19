@@ -213,3 +213,11 @@ python -m sme_sim.data.behavioural_parameter_policy
 ```
 
 This validates the version-controlled researcher policy in `configs/behavioural_parameter_policy.yaml`, reads Phase 3B/3C evidence without refitting it, hash-verifies the protected evidence before and after report generation, and writes the Git-ignored `outputs/reports/olist_phase3d_parameter_evidence.md`. It does not infer statuses from metrics, convert the 180-day baseline to a simulator time step, create numerical behavioural coefficients or uncertainty distributions, or implement simulation functionality.
+
+## Run the bounded comparative evaluation
+
+```bash
+python -m sme_sim.simulation.comparative_evaluation --root . --config configs/comparative_evaluation.yaml
+```
+
+This reads and reconciles protected Phase 5D evidence, generates the fixed 364-day cohort Bernoulli comparator, and resumes only the approved delivery-state ablation runs. It does not refit behaviour, recalibrate alpha, rerun the protected full-model reference, perform model selection, or begin expert assessment.

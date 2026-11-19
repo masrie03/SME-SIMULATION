@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 
 from sme_sim.simulation.comparative_evaluation import (
+    AblationCampaignResult,
     ComparativeEvaluationConfigError,
     build_capability_comparison,
     build_cohort_comparator_rows,
@@ -76,7 +77,15 @@ def test_report_preserves_provenance_crn_and_claim_boundaries() -> None:
     report = render_comparative_report(
         summary=summary,
         capabilities=build_capability_comparison(),
-        manifest={"full_model_reused_rows": 150, "ablation_rows": 150, "cohort_rows": 150},
+        manifest={
+            "full_model_reused_rows": 150,
+            "ablation_rows": 150,
+            "cohort_rows": 150,
+            "cohort_generation_seconds": 0.12,
+            "full_model_source_runtime_seconds": 100.0,
+            "ablation_simulator_runtime_seconds": 200.0,
+            "ablation_peak_working_set_bytes": 180_000_000,
+        },
     )
     assert "protected Phase 5D simulated baseline reference" in report
     assert "not an empirical probability estimate" in report
@@ -85,6 +94,10 @@ def test_report_preserves_provenance_crn_and_claim_boundaries() -> None:
     assert "downstream trajectory divergence" in report
     assert "does not establish that delivery is unimportant" in report
     assert "not applicable" in report
+    assert "Retention was identical between the full model and delivery-state ablation" in report
+    assert "all seed-level comparisons" not in report
+    assert "Resource and runtime evidence" in report
+    assert "not directly comparable wall-clock benchmarks" in report
 
 
 def test_runner_fails_integrity_gate_before_creating_outputs(tmp_path: Path) -> None:
@@ -107,3 +120,45 @@ def test_runner_fails_integrity_gate_before_creating_outputs(tmp_path: Path) -> 
     with pytest.raises(ComparativeEvaluationConfigError, match="hash mismatch"):
         run_comparative_evaluation(ROOT, config=config)
     assert not any(tmp_path.iterdir())
+
+
+def test_successful_runner_atomically_writes_all_canonical_outputs(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import sme_sim.simulation.comparative_evaluation as module
+
+    outputs = replace(
+        CONFIG.outputs,
+        run_directory=str(tmp_path / "runs"),
+        cohort_runs=str(tmp_path / "cohort.csv"),
+        ablation_runs=str(tmp_path / "ablation.csv"),
+        summary=str(tmp_path / "summary.csv"),
+        capability_comparison=str(tmp_path / "capability.csv"),
+        manifest=str(tmp_path / "manifest.json"),
+        report=str(tmp_path / "report.md"),
+    )
+    config = replace(CONFIG, outputs=outputs)
+    ablation = load_full_model_reference_rows(ROOT, CONFIG).copy()
+    ablation["representation"] = "delivery_state_ablation"
+    ablation["opportunity_conversion_applicable"] = True
+    ablation["peak_working_set_bytes"] = 123
+
+    monkeypatch.setattr(
+        module,
+        "run_ablation_campaign",
+        lambda *_args, **_kwargs: AblationCampaignResult(
+            tuple(ablation.to_dict("records")), 0, 150, 0, 1.0
+        ),
+    )
+    manifest = run_comparative_evaluation(ROOT, config=config)
+
+    assert manifest["ablation_rows"] == 150
+    for path in (
+        outputs.cohort_runs,
+        outputs.ablation_runs,
+        outputs.summary,
+        outputs.capability_comparison,
+        outputs.manifest,
+        outputs.report,
+    ):
+        assert Path(path).is_file()

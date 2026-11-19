@@ -172,3 +172,10 @@ No opportunity process or conditional baseline has been calibrated at Phase 4A c
 - The later Tier 1 primary binding is `central`. The price-uncertainty structure is exactly nine unexecuted cells: low/central/high crossed with -10%, 0%, and +10%, at zero delivery shift and the primary opportunity regime.
 - Price exposure is `log(1 + proportional_price_change)`. `theta_price` is a conditional-log-odds slope with respect to log relative price inside the simulation, not an ordinary sales elasticity. Alpha is held fixed across price changes.
 - No weights, distributions, interpolation, or random sampling are attached to the price assumptions. Phase 5B performs no scenario execution, alpha calibration, behavioural refit, Phase 5C stability run, Phase 5D primary run, or Phase 5E robustness run.
+
+## Bounded comparative baseline and delivery-state ablation
+
+- The aggregate cohort comparator uses `0.022710` only as the protected Phase 5D 364-day simulated baseline reference. It is not a new empirical estimate and is not the Phase 4B 180-day target. Each seed draws one deterministic 10,000-customer Bernoulli vector and reuses it across the five scenarios; realized incidence may vary across seeds.
+- The delivery-state ablation retains normal delivery validation, pending-delivery clearing, purchase linkage, queue ordering, reporting, reconciliation, tracing, and every structural customer-state mutation. It suppresses only post-delivery replacement of `lagged_delivery_difference_days` and `has_lagged_delivery_experience`.
+- CRN alignment applies to corresponding logical events with identical keyed RNG inputs. Genuine downstream divergence is preserved after the ablated mechanism changes behaviour; no draws or events are inserted to force trajectories back into alignment.
+- The comparison reuses protected Phase 5D full-model rows and does not recalibrate alpha, refit behaviour, change parameters, rank models, or establish predictive superiority, causality, or Malaysian behavioural validity.

@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 from sme_sim.config import load_yaml_config
-from sme_sim.simulation.atomic_io import atomic_write_text
+from sme_sim.simulation.atomic_io import atomic_write_dataframe_csv, atomic_write_text
 from sme_sim.simulation.decision_runtime import ScenarioInputs
 from sme_sim.simulation.engine import (
     prepare_simulation_run,
@@ -828,6 +828,31 @@ def render_comparative_report(
     capabilities: pd.DataFrame,
     manifest: Mapping[str, object],
 ) -> str:
+    full_retention = summary.loc[
+        summary["representation"].eq("full_event_model"), ["scenario_id", "mean"]
+    ].sort_values("scenario_id")
+    ablation_retention = summary.loc[
+        summary["representation"].eq("delivery_state_ablation"), ["scenario_id", "mean"]
+    ].sort_values("scenario_id")
+    retention_identical = (
+        len(full_retention) == len(ablation_retention) == 5
+        and full_retention["scenario_id"].tolist() == ablation_retention["scenario_id"].tolist()
+        and np.array_equal(
+            full_retention["mean"].to_numpy(), ablation_retention["mean"].to_numpy()
+        )
+    )
+    null_statement = (
+        "Retention was identical between the full model and delivery-state ablation "
+        "in the mean summary for every one of the five scenarios. "
+        "Small secondary repeat-purchase or conversion differences remain visible in the tables."
+        if retention_identical
+        else "Retention differed between the full model and delivery-state ablation in at least one tested scenario."
+    )
+    cohort_seconds = float(manifest.get("cohort_generation_seconds", 0.0))
+    full_seconds = float(manifest.get("full_model_source_runtime_seconds", 0.0))
+    ablation_seconds = float(manifest.get("ablation_simulator_runtime_seconds", 0.0))
+    peak_bytes = manifest.get("ablation_peak_working_set_bytes")
+    peak_text = "not available" if peak_bytes is None else f"{int(peak_bytes) / (1024 ** 2):.1f} MiB"
     return f"""# Comparative Baseline and Delivery-State Ablation Evaluation
 
 ## Purpose and evidence boundary
@@ -847,6 +872,18 @@ CRN alignment applies to corresponding logical events with the same master seed,
 {_markdown_table(summary)}
 
 Cohort opportunity conversion is not applicable because that representation has no opportunity process.
+
+### Delivery-state ablation finding
+
+{null_statement}
+
+## Resource and runtime evidence
+
+- Cohort comparator generation: {cohort_seconds:.3f} seconds for 30 draw vectors and 150 analytical memberships.
+- Protected full-model source runtime sum: {full_seconds:.3f} seconds for the reused 150 rows; no full-model run was executed here.
+- Delivery-state ablation simulator runtime sum: {ablation_seconds:.3f} seconds; peak recorded process working set: {peak_text}.
+
+These figures are descriptive resource evidence, not directly comparable wall-clock benchmarks: the protected full-model timings came from prior execution, while the ablation runs used resumable seed-sharded orchestration under concurrent CPU contention.
 
 ## Capability comparison
 
@@ -927,6 +964,11 @@ def run_comparative_evaluation(
         "ablation_failure_count": campaign.failure_count,
         "ablation_campaign_wall_clock_seconds": campaign.wall_clock_seconds,
         "ablation_simulator_runtime_seconds": float(ablation["runtime_seconds"].sum()),
+        "ablation_simulator_runtime_seconds_mean": float(ablation["runtime_seconds"].mean()),
+        "ablation_simulator_runtime_seconds_median": float(ablation["runtime_seconds"].median()),
+        "full_model_source_runtime_seconds": float(full["runtime_seconds"].sum()),
+        "full_model_source_runtime_seconds_mean": float(full["runtime_seconds"].mean()),
+        "full_model_source_runtime_seconds_median": float(full["runtime_seconds"].median()),
         "ablation_peak_working_set_bytes": (
             None if ablation["peak_working_set_bytes"].isna().all()
             else int(ablation["peak_working_set_bytes"].dropna().max())
