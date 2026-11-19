@@ -34,6 +34,7 @@ def _expected() -> ExpectedAblationExecution:
         theta_price_value=-2.5,
         delivery_sensitivity_id="central_refit",
         production_trajectory_identity="a" * 64,
+        pairing_identity="b" * 64,
         evaluation_execution_identity=ablation_execution_identity(
             production_trajectory_identity="a" * 64,
             comparator_id="delivery_state_ablation",
@@ -48,7 +49,6 @@ def _payload(expected: ExpectedAblationExecution) -> dict[str, object]:
         **expected.as_dict(),
         "representation": "delivery_state_ablation",
         "delivery_state_update_policy": "SUPPRESS_BEHAVIOURAL_EXPERIENCE_ONLY",
-        "pairing_identity": "b" * 64,
         "retention_rate_52w": 0.02,
         "retained_customer_count": 200,
         "total_repeat_purchases": 202,
@@ -101,6 +101,16 @@ def test_payload_validation_rejects_partial_mismatched_or_corrupt_results() -> N
     with pytest.raises(ComparativeEvaluationConfigError, match="integrity"):
         validate_ablation_payload(corrupt, expected)
 
+    wrong_pairing = _payload(expected)
+    wrong_pairing["row"]["pairing_identity"] = "c" * 64
+    wrong_pairing["payload_integrity_sha256"] = sha256(
+        json.dumps(
+            wrong_pairing["row"], sort_keys=True, separators=(",", ":")
+        ).encode()
+    ).hexdigest()
+    with pytest.raises(ComparativeEvaluationConfigError, match="pairing_identity"):
+        validate_ablation_payload(wrong_pairing, expected)
+
 
 def test_real_execution_context_preserves_approved_bindings() -> None:
     phase5c = load_phase5c_config(ROOT / "configs/phase5c_seed_stability.yaml")
@@ -121,7 +131,9 @@ def test_campaign_executes_150_once_then_resumes_atomically(tmp_path: Path) -> N
     def execute_one(_context, scenario, seed, _config):
         calls.append((scenario.scenario_id, seed))
         production = sha256(f"{scenario.scenario_id}:{seed}".encode()).hexdigest()
-        expected = ExpectedAblationExecution.from_config(config, scenario, seed, production)
+        expected = ExpectedAblationExecution.from_config(
+            config, scenario, seed, production, "b" * 64
+        )
         return _payload(expected)
 
     first = run_ablation_campaign(tmp_path, config, context=None, execute_one=execute_one)
@@ -150,7 +162,11 @@ def test_campaign_replaces_incompatible_completed_payload(tmp_path: Path) -> Non
         nonlocal calls
         calls += 1
         production = sha256(f"{scenario.scenario_id}:{seed}".encode()).hexdigest()
-        return _payload(ExpectedAblationExecution.from_config(config, scenario, seed, production))
+        return _payload(
+            ExpectedAblationExecution.from_config(
+                config, scenario, seed, production, "b" * 64
+            )
+        )
 
     result = run_ablation_campaign(tmp_path, config, context=None, execute_one=execute_one)
     assert result.new_run_count == 150

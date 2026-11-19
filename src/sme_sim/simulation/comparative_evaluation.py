@@ -121,6 +121,7 @@ class ExpectedAblationExecution:
     theta_price_value: float
     delivery_sensitivity_id: str
     production_trajectory_identity: str
+    pairing_identity: str
     evaluation_execution_identity: str
 
     def as_dict(self) -> dict[str, object]:
@@ -133,6 +134,7 @@ class ExpectedAblationExecution:
         scenario: ComparativeScenario,
         seed: int,
         production_trajectory_identity: str,
+        pairing_identity: str,
     ) -> "ExpectedAblationExecution":
         return cls(
             scenario.scenario_id,
@@ -145,6 +147,7 @@ class ExpectedAblationExecution:
             config.theta_price_value,
             config.delivery_sensitivity_id,
             production_trajectory_identity,
+            pairing_identity,
             ablation_execution_identity(
                 production_trajectory_identity=production_trajectory_identity,
                 comparator_id="delivery_state_ablation",
@@ -597,7 +600,11 @@ def _expected_ablation(
 ) -> ExpectedAblationExecution:
     prepared = _prepare_ablation(context, scenario, seed)
     return ExpectedAblationExecution.from_config(
-        config, scenario, seed, prepared.identities.trajectory_identity
+        config,
+        scenario,
+        seed,
+        prepared.identities.trajectory_identity,
+        prepared.identities.pairing_identity,
     )
 
 
@@ -609,7 +616,11 @@ def execute_ablation_run(
 ) -> Mapping[str, object]:
     prepared = _prepare_ablation(context, scenario, seed)
     expected = ExpectedAblationExecution.from_config(
-        config, scenario, seed, prepared.identities.trajectory_identity
+        config,
+        scenario,
+        seed,
+        prepared.identities.trajectory_identity,
+        prepared.identities.pairing_identity,
     )
     started = time.perf_counter()
     result = run_delivery_state_ablation(prepared)
@@ -669,7 +680,11 @@ def run_ablation_campaign(
                     if expected is None:
                         production_identity = str(payload["row"]["production_trajectory_identity"])
                         expected = ExpectedAblationExecution.from_config(
-                            config, scenario, seed, production_identity
+                            config,
+                            scenario,
+                            seed,
+                            production_identity,
+                            str(payload["row"]["pairing_identity"]),
                         )
                     validate_ablation_payload(payload, expected)
                 except (KeyError, TypeError, ValueError, json.JSONDecodeError, ComparativeEvaluationConfigError):
@@ -683,7 +698,11 @@ def run_ablation_campaign(
                 if expected is None:
                     production_identity = str(payload["row"]["production_trajectory_identity"])
                     expected = ExpectedAblationExecution.from_config(
-                        config, scenario, seed, production_identity
+                        config,
+                        scenario,
+                        seed,
+                        production_identity,
+                        str(payload["row"]["pairing_identity"]),
                     )
                 validate_ablation_payload(payload, expected)
                 atomic_write_text(

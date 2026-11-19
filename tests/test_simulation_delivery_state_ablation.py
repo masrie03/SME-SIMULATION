@@ -122,8 +122,8 @@ def test_delivery_validation_and_pending_consumption_are_identical_before_policy
 
 
 def test_corresponding_opportunities_reuse_exact_keyed_draws_without_padding() -> None:
-    production = run_simulation(_prepared(seed=7))
-    ablation = run_delivery_state_ablation(_prepared(seed=7))
+    production = run_simulation(_prepared(seed=1))
+    ablation = run_delivery_state_ablation(_prepared(seed=1))
 
     def draws(result):
         return {
@@ -137,6 +137,9 @@ def test_corresponding_opportunities_reuse_exact_keyed_draws_without_padding() -
     common = set(expected) & set(actual)
     assert common
     assert {key: actual[key] for key in common} == {key: expected[key] for key in common}
+    assert {row.event_id for row in production.trace_records} != {
+        row.event_id for row in ablation.trace_records
+    }
     assert production.pairing_identity == ablation.pairing_identity
 
 
