@@ -1,96 +1,77 @@
-# Development of a Lightweight Agent-Based Behavioural Microsimulation Framework for Repeat-Purchase and Retention Scenario Analysis in Malaysian E-Commerce SMEs
+# Development and Evaluation of an Evidence-Traceable Behavioural Microsimulation for E-Commerce Repeat-Purchase Scenario Analysis
 
-## Research purpose
+## Academic submission — start here
 
-This repository is the research software foundation for an exploratory behavioural microsimulation of repeat-purchase and retention scenarios for existing e-commerce customers. Later phases will examine relative/effective price and lagged delivery experience using persistent customer state, stochastic Bernoulli decisions, and repeated seeded experiments.
+This repository accompanies the Master's dissertation in Artificial Intelligence at Asia Pacific University of Technology & Innovation (APU). It provides the research source code for examiner review, including the data-preparation pipeline, proxy calibration, continuous-event simulation, experimental analysis, comparative evaluation, automated tests and Streamlit demonstration.
 
-## Evidence boundary
-
-The project is **not a Malaysian sales prediction system**. A later phase will use the Brazilian Olist dataset only as proxy calibration data. Results must therefore be interpreted as scenario-analysis evidence rather than claims of Malaysian predictive accuracy, market representativeness, revenue forecasts, or causal effects.
-
-## Current status
-
-**Phase 5B — price-sensitivity evidence decision implemented.** Direct numerical transfer was judged not defensible; bounded transfer was judged defensible. The resolved registry contains the separate zero-effect ablation and literature-informed assumptions `low=-1.0`, `central=-2.5`, and `high=-4.0`. `central` is the later Tier 1 binding, and the nine-cell low/central/high × {-10%, 0%, +10%} price-uncertainty registry is unlocked as metadata only.
-
-These values are scenario assumptions, not Malaysian estimates, Olist coefficients, confidence bounds, probabilities, or calibrated coefficients. No price scenario, seed-stability run, primary experiment, or robustness experiment has been executed; Phase 5C, 5D, and 5E remain disabled.
-
-**Phase 5A — experimental-design contract and deterministic research population implemented.** The primary experiment population is a reproducible 10,000-customer subset of the protected 52,230-customer Phase 4B initialization cohort, stratified only by `history_state` and ranked with the frozen `phase5-research-population-v1` SHA-256 namespace. The configuration freezes the targeted 13-scenario primary design, opportunity and delivery robustness structures, candidate seeds `51001`–`51040`, CRN pairing, and canonical outcomes.
-
-Phase 5A is design infrastructure only. The cohort is proxy experiment infrastructure and is not statistically representative of Malaysian SMEs or customers. Its population and 13-scenario design remain unchanged by Phase 5B.
-
-**Phase 4D — research-grade engine verification and performance certification implemented.** Independent microtrace oracles, reconciliation, replay/RNG/CRN checks, cross-phase scheduling parity, failure injection, and protected-hash checks pass. The approved 10,000-agent single-seed runtime target is not met, and the 52,230-agent run is skipped under the approved pre-run safety rule because measured 25,000-agent evidence projects beyond the 15-minute ceiling. The resulting certification is `PASS_WITH_PERFORMANCE_LIMITATION`: correctness gates pass while the performance limitation remains explicit.
-
-Phase 4D technical benchmarks are not behavioural validation or Phase 5 scenario results. They do not select a preferred opportunity regime, a Phase 5 population, a nonzero price sensitivity, or a research seed registry.
-
-**Phase 4C — deterministic event-loop simulation engine implemented.** The engine uses one global deterministic min-heap, continuous day-valued event time over the half-open interval `[0, 364)`, delivery-before-opportunity ordering at identical timestamps, one live opportunity stream per customer, keyed random-number domains, and exactly 52 post-run weekly reporting bins. The primary API prepares one protected, explicitly selected opportunity regime and executes it without refitting, recalibrating, ranking regimes, or reading historical outcome labels.
-
-Phase 4C remains the frozen production implementation, not a research scenario experiment. Price sensitivity is still the approved zero-effect scenario-controlled reference; ordinary price/delivery sweeps retain their regime-specific alpha; and Phase 5 experiments remain deferred.
-
-**Phase 4B — simulation calibration bridge implemented.** The approved full 52,230-customer `T0` cohort is initialized without backtracking over unresolved purchases; a delivery-only ordinary-MLE proxy is fitted with customer-clustered inference; and a separate conditional alpha is calibrated and independently verified for each of four researcher-approved opportunity assumptions. The fitted delivery-regression intercept is explicitly `NON_SIMULATOR_BASELINE` and never supplies alpha.
-
-The opportunity configurations are declared assumptions, not empirically estimated opportunity processes, and none is ranked or selected automatically. Price sensitivity remains the zero-effect scenario-controlled reference; the finite signed-days delivery set is unweighted and is not a probability distribution. Phase 4B does **not** implement the Phase 4C event loop, delivery scenario experiments, a nonzero price sensitivity, or Phase 5 experiments.
-
-**Phase 4A — formal simulation semantics infrastructure implemented.** Its continuous-time contracts, keyed RNG, event ordering, and separation of eligibility, opportunity realization, and conditional purchase decisions remain frozen beneath the Phase 4B bridge.
-
-**Phase 3D — Behavioural parameter evidence classification and uncertainty policy implemented.** The policy is researcher-authored rather than inferred from metrics. The population-wide Olist-proxy baseline remains `NOT_YET_SIMULATOR_READY`; price sensitivity is `SCENARIO_CONTROLLED`; signed-day delivery is `UNCERTAINTY_BOUNDED_PROXY`; and history state remains structural while its behavioural coefficient is excluded. No fitted simulator coefficient, full-data refit, parameter distribution, or simulator has been produced.
-
-**Phase 3C — Pre-specified robustness and coefficient-stability analysis implemented.** M1 remains the frozen Phase 3B anchor. Price representation, delivery representation, outcome horizon, and chronological cutoff are varied one at a time; no alternative is automatically selected. No full-data refit or simulator parameter has been produced.
-
-Phase 3B — Temporal logistic proxy calibration implemented. M1 is the primary behavioural model, while M2 is an extended history-state specification retained as sensitivity evidence. The final full-data refit has not been performed.
-
-## Repository structure
-
-```text
-sme-microsimulation/
-├── configs/           # Version-controlled model and experiment inputs
-├── data/              # Local raw, interim, and processed data (contents ignored)
-├── docs/              # Research documentation placeholders
-├── notebooks/         # Exploratory notebooks
-├── outputs/           # Generated artifacts (contents ignored)
-├── src/sme_sim/       # Installable Python package
-└── tests/             # Automated foundation tests
-```
-
-Raw Olist files must never be committed. Place any local source files under `data/raw/`, whose contents are ignored by Git.
-
-## Setup
-
-Python 3.11 or newer is required. From the repository root:
+**Source code access:** [GitHub repository](https://github.com/masrie03/SME-SIMULATION). Select **Code → Download ZIP** to obtain the tracked source files, or clone the repository using:
 
 ```bash
+git clone https://github.com/masrie03/SME-SIMULATION.git
+cd SME-SIMULATION
+```
+
+The repository link is provided as an alternative means of accessing the source code where the university submission portal cannot accommodate the full source-code archive. Acceptance of this alternative is subject to the university's submission requirements.
+
+### Important: data and research outputs
+
+The Git repository deliberately excludes raw and processed datasets and generated research evidence (see [.gitignore](.gitignore)). Its tracked `data/` and `outputs/` directories contain placeholders, not the completed data or results. A fresh clone or GitHub ZIP is therefore **not a standalone reproduction package**.
+
+- Dataset: [Brazilian E-Commerce Public Dataset by Olist (Kaggle)](https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce). Extract the original CSV files into `data/raw/`.
+- For reviewing the completed experiments or launching the evidence dashboard, restore the original generated evidence and processed artifacts from the accompanying submission materials, preserving their relative paths. Do not alter protected artifacts.
+- Literature-review references, dissertation figures and other supporting materials are supplied separately from the source-code repository.
+- If the evidence files are unavailable, the examiner can inspect the implementation and configurations; full reproduction requires regenerating or obtaining the missing artifacts.
+
+## Research overview
+
+The framework explores how relative-price conditions and lagged realised delivery experience affect repeat-purchase behaviour under explicitly declared assumptions. Persistent customer agents encounter eligible purchasing opportunities, make stochastic logistic/Bernoulli decisions, and update their state through continuous-time events.
+
+The primary outcome is **364-day cumulative repeat-purchase incidence**, not seller-specific retention. The Brazilian Olist dataset is used only as proxy evidence for calibration and methodological demonstration. The framework is not a Malaysian sales predictor, causal inference system, or commercial optimisation tool.
+
+### Reported dissertation findings
+
+The completed research reported a 10,000-customer experimental population, 13 primary scenarios and 30 seeds (390 scenario-seed outcomes). Under the central price assumption, the reference incidence was 2.271%, the −10% relative-price scenario yielded 2.957%, and the +10% scenario yielded 1.806%. Price-response direction was robust within the tested assumptions, while magnitude remained parameter-sensitive. Delivery scenarios and delivery-state ablation produced a bounded null primary result; this does not establish that delivery is irrelevant in reality.
+
+The cohort Bernoulli comparator demonstrated that similar aggregate reference incidence can be reproduced with a simpler representation, while the full model provides additional temporal and state-dependent capabilities. The dissertation reported successful scientific verification but a missed runtime target, classified as `PASS_WITH_PERFORMANCE_LIMITATION`. These findings refer to the completed research campaign, not a new execution of this GitHub snapshot.
+
+### Repository navigation
+
+| Location | Purpose |
+|---|---|
+| [src/sme_sim/](src/sme_sim/) | Python research implementation |
+| [configs/](configs/) | Model, calibration and experiment configurations |
+| [tests/](tests/) | Automated verification and regression tests |
+| [docs/](docs/) | Research specifications and documentation |
+| [streamlit_app.py](streamlit_app.py) | Read-only evidence dashboard |
+| [pyproject.toml](pyproject.toml) | Python package and dependencies |
+| [data/](data/) | Local dataset directory structure |
+| [outputs/](outputs/) | Local generated-evidence directory structure |
+
+## Installation and examiner quick start
+
+Python 3.11 or newer is required by the package metadata. From the repository root on Windows PowerShell:
+
+```powershell
 python -m venv .venv
-# Windows PowerShell
-.venv\Scripts\Activate.ps1
+.\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-python -m pip install -e .
-```
-
-For development, including pytest, use the optional development dependencies:
-
-```bash
 python -m pip install -e ".[dev]"
+python -m pytest -v
 ```
 
-## Run tests
+Install using the package metadata rather than relying solely on `requirements.txt`, which does not list Streamlit. Some tests and research commands may require local data or generated evidence.
 
-```bash
-pytest -v
+To open the prototype after restoring the required completed evidence:
+
+```powershell
+python -m streamlit run streamlit_app.py
 ```
 
-## Run the exploratory evidence prototype
+The dashboard reads precomputed research outputs; it does not execute new simulation campaigns. A fresh clone without the evidence artifacts may not be able to display the completed results.
 
-The Streamlit prototype reads the completed, validated Phase 5 evidence
-package. It does not invoke the simulator or generate new research results.
+## Detailed research execution instructions
 
-```bash
-streamlit run streamlit_app.py
-```
-
-Use the Scenario Explorer for the 13 validated primary conditions, then open
-Research & Validation for robustness, repeated-run consistency, claim
-boundaries, RQ/RO traceability, and reproducibility metadata. The interface is
-an exploratory decision-support prototype, not a Malaysian forecast,
-optimisation tool, or business recommendation system.
+The historical phase-by-phase commands below are retained for methodological traceability. They describe the scope of each individual phase, not the current overall project status. Execute them only with the appropriate prerequisite evidence, and preserve the protected research files.
 
 ## Run the approved Phase 4B calibration bridge
 
